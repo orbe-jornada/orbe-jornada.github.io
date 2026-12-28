@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#100d1d">
+<meta name="description" content="ORBE — Simulador independente de carreira de treinador. Escolhas, encontros, rivais e uma jornada que você escreve.">
+<title>ORBE — Sua lenda começa aqui</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="script.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#" id="brand" aria-label="Página inicial ORBE"><span class="orbe-mark"></span><span>ORBE<span class="accent">.</span></span></a>
+  <nav><button class="nav-button" data-screen="home">Início</button><button class="nav-button" id="about-btn">Como jogar</button></nav>
+  <div class="top-actions"><button class="quiet" id="resume-btn" hidden>Continuar carreira</button><button class="btn primary" id="new-btn">Nova jornada <span>↗</span></button></div>
+</header>
+<main>
+<section id="home" class="screen home">
+  <div class="home-hero">
+    <div class="home-copy"><div class="eyebrow"><span class="live-dot"></span> SIMULADOR DE CARREIRA</div>
+    <h1>SUA LENDA<br>COMEÇA <em>AQUI.</em></h1>
+    <p>Um primeiro parceiro. Um mundo cheio de escolhas. Construa sua equipe, enfrente rivais e descubra até onde sua jornada pode levar você.</p>
+    <div class="home-buttons"><button class="btn primary big" id="home-start">Começar carreira <span>→</span></button><button class="btn secondary big" id="home-resume" hidden>Continuar</button></div>
+    <div class="hero-numbers"><div><strong>09</strong><span>Regiões</span></div><div><strong>1.025</strong><span>Espécies na API</span></div><div><strong>06</strong><span>Parceiros ativos</span></div></div>
+    </div>
+    <div class="home-visual" aria-label="Uma paisagem de aventura">
+      <div class="orbit orbit-a"></div><div class="orbit orbit-b"></div><div class="orbit orbit-c"></div><div class="starfield"></div>
+      <img class="hero-creature" src="https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/149.png" alt="Dragonite" onerror="this.style.display='none'">
+      <div class="visual-caption"><span>O MUNDO ESTÁ À SUA ESPERA</span><strong>O próximo capítulo é seu.</strong></div>
+    </div>
+  </div>
+  <div class="home-features">
+    <article><span class="feature-icon">✦</span><div><h3>Uma história imprevisível</h3><p>Decisões, sorte, azar e consequências reais.</p></div></article>
+    <article><span class="feature-icon">◎</span><div><h3>Seus próprios parceiros</h3><p>Encontre, capture, evolua e monte seu time.</p></div></article>
+    <article><span class="feature-icon">◇</span><div><h3>Um legado para contar</h3><p>De treinador desconhecido a campeão regional.</p></div></article>
+  </div>
+  <footer>ORBE • Projeto independente de fãs. Sem afiliação oficial. Dados e imagens externas da PokéAPI.</footer>
+</section>
+<section id="creation" class="screen setup" hidden>
+  <div class="setup-head"><div><div class="eyebrow">NOVA JORNADA</div><h2>Crie seu <em>treinador.</em></h2><p>Escolha onde sua história começa.</p></div><span class="step">01 / 02</span></div>
+  <form id="trainer-form" class="setup-card">
+    <div class="setup-part"><h3>Identidade</h3><label for="trainer-name">Nome do treinador</label><input id="trainer-name" required maxlength="20" placeholder="Seu nome" autocomplete="off"><label>Idade inicial</label><div class="age-card"><strong>10 anos</strong><span>Seu primeiro ano de aventura.</span></div></div>
+    <div class="setup-part"><h3>Região inicial</h3><div class="region-grid" id="regions"></div></div>
+    <div class="setup-part"><h3>Ritmo da jornada</h3><div class="mode-grid" id="modes"></div></div>
+    <div class="setup-part"><h3>Dificuldade</h3><div class="difficulty-grid" id="difficulties"></div></div>
+    <div class="setup-footer"><button type="button" class="btn secondary" data-screen="home">← Voltar</button><span id="setup-error" class="error-text" role="status"></span><button type="submit" class="btn primary">Sortear parceiros →</button></div>
+  </form>
+</section>
+<section id="starter" class="screen setup" hidden>
+  <div class="setup-head"><div><div class="eyebrow">SEU PRIMEIRO PARCEIRO</div><h2>Escolha seu <em>destino.</em></h2><p>Três sorteios independentes. Escolha um para levar com você.</p></div><span class="step">02 / 02</span></div>
+  <div id="starter-cards" class="starter-grid"></div>
+  <div class="starter-footer"><button class="btn secondary" data-screen="creation">← Voltar</button><span id="starter-status" role="status"></span><button id="begin-career" class="btn primary" disabled>Iniciar jornada →</button></div>
+</section>
+<section id="game" class="screen game" hidden>
+  <div class="career-top"><div><div class="eyebrow" id="career-location"></div><h2 id="career-heading"></h2></div><div class="career-progress"><div><span id="career-progress-label"></span><strong id="career-progress-percent"></strong></div><div class="progress-track"><i id="career-progress-fill"></i></div></div><button class="btn secondary compact" id="retire-btn">Encerrar carreira</button></div>
+  <div class="game-grid">
+    <aside class="sidebar left">
+      <div class="panel profile-panel" id="profile"></div>
+      <div class="panel"><div class="panel-heading"><h3>Seu time</h3><span id="team-count"></span></div><div id="team" class="team-list"></div><button class="mini-button" id="storage-btn">Ver armazenamento</button></div>
+      <div class="panel"><div class="panel-heading"><h3>Desafios da região</h3><span id="badge-count"></span></div><div class="badge-grid" id="badges"></div></div>
+    </aside>
+    <div class="main-column">
+      <article class="event-card" id="event-card">
+        <div id="event-scene" class="event-scene"></div>
+        <div class="event-body"><div class="event-tag" id="event-tag"></div><h2 id="event-title"></h2><p id="event-description"></p><div id="event-choices" class="event-choices"></div><div id="event-outcome" aria-live="polite"></div></div>
+      </article>
+      <div class="small-actions"><button id="potion-btn" class="mini-button">Usar poção</button><button id="shop-btn" class="mini-button">Comprar suprimentos</button><span id="save-status">Salvo neste navegador</span></div>
+    </div>
+    <aside class="sidebar right">
+      <div class="panel"><div class="panel-heading"><h3>Rivais</h3><span>Em atividade</span></div><div id="rivals"></div></div>
+      <div class="panel"><div class="panel-heading"><h3>Seu legado</h3></div><div id="career-stats"></div></div>
+      <div class="panel log-panel"><div class="panel-heading"><h3>Diário da jornada</h3></div><div id="history" class="history"></div></div>
+    </aside>
+  </div>
+</section>
+<section id="final" class="screen final-screen" hidden><div id="final-card"></div><div class="final-actions"><button class="btn secondary" id="final-home">Voltar ao início</button><button class="btn primary" id="final-new">Nova carreira →</button><button class="btn secondary" id="print-card">Imprimir / salvar em PDF</button></div></section>
+</main>
+<dialog id="modal"><div class="modal-head"><h2 id="modal-title"></h2><button id="close-modal" class="mini-button" aria-label="Fechar">✕</button></div><div id="modal-content"></div></dialog>
+<dialog id="animation-dialog" class="animation-dialog"><div id="animation-content"></div></dialog>
+<div id="toast" class="toast" role="status"></div>
+</body></html>
