@@ -37,13 +37,16 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
-<script src="script.js" defer></script>
+<link rel="stylesheet" href="style.css?v=5.1">
+<script src="script.js?v=7-jornada" defer></script>
+<script src="online-config.js" defer></script>
+<script src="online.js?v=7-ficha" defer></script>
+<style>@media print{#rank-result{display:none!important}}</style>
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#" id="brand" aria-label="Página inicial ORBE"><span class="orbe-mark"></span><span>ORBE<span class="accent">.</span></span></a>
-  <nav><button class="nav-button" data-screen="home">Início</button><button class="nav-button" id="about-btn">Como jogar</button></nav>
+  <a class="brand" href="#" id="brand" aria-label="Página inicial ORBE"><img class="brand-logo" src="favicon.png" width="34" height="34" alt=""><span>ORBE<span class="accent">.</span></span></a>
+  <nav><button class="nav-button" data-screen="home">Início</button><button class="nav-button" id="archive-btn">Minhas carreiras</button><button class="nav-button" data-screen="online">Ranking</button><button class="nav-button" id="about-btn">Como jogar</button></nav>
   <div class="top-actions"><button class="quiet" id="resume-btn" hidden>Continuar carreira</button><button class="btn primary" id="new-btn">Nova jornada <span>↗</span></button></div>
 </header>
 <main>
@@ -74,7 +77,7 @@
     <div class="setup-part"><h3>Identidade</h3><label for="trainer-name">Nome do treinador</label><input id="trainer-name" required maxlength="20" placeholder="Seu nome" autocomplete="off"><label>Idade inicial</label><div class="age-card"><strong>10 anos</strong><span>Seu primeiro ano de aventura.</span></div></div>
     <div class="setup-part"><h3>Região inicial</h3><div class="region-grid" id="regions"></div></div>
     <div class="setup-part"><h3>Ritmo da jornada</h3><div class="mode-grid" id="modes"></div></div>
-    <div class="setup-part"><h3>Dificuldade</h3><div class="difficulty-grid" id="difficulties"></div></div>
+    <div class="setup-part"><h3>Objetivo de carreira</h3><div class="mode-grid" id="goals"></div></div><div class="setup-part"><h3>Dificuldade</h3><div class="difficulty-grid" id="difficulties"></div></div>
     <div class="setup-footer"><button type="button" class="btn secondary" data-screen="home">← Voltar</button><span id="setup-error" class="error-text" role="status"></span><button type="submit" class="btn primary">Sortear parceiros →</button></div>
   </form>
 </section>
@@ -94,9 +97,9 @@
     <div class="main-column">
       <article class="event-card" id="event-card">
         <div id="event-scene" class="event-scene"></div>
-        <div class="event-body"><div class="event-tag" id="event-tag"></div><h2 id="event-title"></h2><p id="event-description"></p><div id="event-choices" class="event-choices"></div><div id="event-outcome" aria-live="polite"></div></div>
+        <div class="event-body"><div class="event-tag" id="event-tag"></div><h2 id="event-title"></h2><p id="event-description"></p><div id="battle-controls" hidden></div><div id="event-choices" class="event-choices"></div><div id="event-outcome" aria-live="polite"></div></div>
       </article>
-      <div class="small-actions"><button id="potion-btn" class="mini-button">Usar poção</button><button id="shop-btn" class="mini-button">Comprar suprimentos</button><span id="save-status">Salvo neste navegador</span></div>
+      <div class="small-actions"><button id="potion-btn" class="mini-button">Usar poção</button><button id="shop-btn" class="mini-button">Comprar suprimentos</button><button id="news-btn" class="mini-button">Jornal e conquistas</button><span id="save-status">Salvo neste navegador</span></div>
     </div>
     <aside class="sidebar right">
       <div class="panel"><div class="panel-heading"><h3>Rivais</h3><span>Em atividade</span></div><div id="rivals"></div></div>
@@ -105,10 +108,17 @@
     </aside>
   </div>
 </section>
-<section id="final" class="screen final-screen" hidden><div id="final-card"></div><div class="final-actions"><button class="btn secondary" id="final-home">Voltar ao início</button><button class="btn primary" id="final-new">Nova carreira →</button><button class="btn secondary" id="print-card">Imprimir / salvar em PDF</button></div></section>
+<section id="final" class="screen final-screen" hidden><div id="final-card"></div><div id="rank-result" aria-live="polite" class="setup-card online-card" style="margin-top:16px" hidden></div><div class="final-actions"><button class="btn secondary" id="final-home">Voltar ao início</button><button class="btn primary" id="final-new">Nova carreira →</button><button class="btn secondary" id="share-career">Copiar meu legado</button><button class="btn secondary" id="print-card">Imprimir / salvar em PDF</button></div></section>
+<section id="public-career" class="screen final-screen" hidden><div id="public-career-card"></div><div class="final-actions"><button class="btn secondary" id="public-back">Voltar ao ranking</button><button class="btn secondary" id="public-print">Imprimir / salvar em PDF</button></div></section>
+<section id="online" class="screen setup" hidden>
+<div class="setup-head"><div><div class="eyebrow">ORBE COMUNIDADE</div><h2>Ranking <em>de carreiras.</em></h2><p>Compare os resultados das carreiras normais. Ranking comunitário: as partidas são jogadas no navegador e não são verificadas pelo servidor.</p></div></div>
+<div class="online-layout"><div class="setup-card online-card" id="online-account"><h3>Minha conta</h3><div id="online-auth"></div></div>
+<div class="setup-card online-card"><div class="online-head"><h3>Melhores carreiras</h3><div class="online-tabs"><button data-period="daily" class="mini-button">Hoje</button><button data-period="weekly" class="mini-button">Semana</button><button data-period="all" class="mini-button">Geral</button></div></div><div id="online-ranking" aria-live="polite"></div></div></div>
+
+</section>
 </main>
 <dialog id="modal"><div class="modal-head"><h2 id="modal-title"></h2><button id="close-modal" class="mini-button" aria-label="Fechar">✕</button></div><div id="modal-content"></div></dialog>
 <dialog id="animation-dialog" class="animation-dialog"><div id="animation-content"></div></dialog>
 <div id="toast" class="toast" role="status"></div>
-<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "8b4923c6f585459a92bec83cc2db017c"}'></script><!-- End Cloudflare Web Analytics -->
+<!-- Cloudflare Web Analytics --><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"8b4923c6f585459a92bec83cc2db017c"}'></script><!-- End Cloudflare Web Analytics -->
 </body></html>

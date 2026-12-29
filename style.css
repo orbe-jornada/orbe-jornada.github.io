@@ -60,3 +60,13 @@
  .odds-tile strong{font-size:21px}
  .result{padding:15px}
 }
+
+/* ORBE • evolução de carreira */
+#battle-controls{margin:14px 0 18px;padding:14px;border:1px solid #51406f;border-radius:12px;background:#1b152c}
+.battle-caption{display:grid;gap:5px;margin-bottom:10px}.battle-caption span,.battle-note{font-size:12px;color:#b9accd;line-height:1.5}.fighter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.fighter{display:flex;gap:7px;align-items:center;background:#211831;border:1px solid #4c3b65;border-radius:9px;padding:7px;text-align:left;color:inherit;min-width:0;cursor:pointer}.fighter.chosen{border-color:#ae88ff;background:#32234c}.fighter img{width:40px;height:40px;object-fit:contain}.fighter span{min-width:0}.fighter strong,.fighter small{display:block;overflow-wrap:anywhere}.fighter small{font-size:11px;color:#c1b1d8}.fighter:disabled{opacity:.45;cursor:not-allowed}.battle-note{margin:9px 0 0}.online-layout{display:grid;grid-template-columns:minmax(240px,.8fr) minmax(300px,1.4fr);gap:16px}.online-card{display:block;padding:22px;min-width:0}.online-card h3{margin:0 0 14px}.online-card p{line-height:1.6;color:#c0b4d4}.online-card input{display:block;width:100%;margin:7px 0 13px;padding:12px;border:1px solid #55466b;border-radius:8px;background:#151023;color:white}.online-card label{font-size:13px}.online-card .btn,.online-card .mini-button{margin:4px 3px 4px 0}.online-head{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center}.rank-row{display:grid;grid-template-columns:32px 1fr auto;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid #473956}.rank-row strong{overflow-wrap:anywhere}.rank-choice{width:100%;text-align:left;margin:7px 0!important;display:flex;justify-content:space-between;gap:8px}.rank-choice span{color:#b8a3e6}.rank-status{color:#f5b780}.rank-stats{display:flex;gap:12px;flex-wrap:wrap;font-size:13px}.rank-team{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}.hero-creature,.event-scene .scene-art{animation:none!important}
+@media(max-width:760px){.online-layout{grid-template-columns:1fr}.online-card{padding:15px}.fighter-grid{grid-template-columns:1fr 1fr}.topbar{flex-wrap:wrap;gap:8px}.topbar nav{flex-wrap:wrap;gap:4px}.topbar .nav-button{font-size:11px;padding:5px}.top-actions{gap:5px}}
+
+/* ORBE V5.1 — logotipo original e roleta rápida. */
+.brand-logo{width:34px;height:34px;display:block;object-fit:contain;flex:none;border-radius:8px}
+.choice.rolling .odds-tile{transition:background .11s ease,box-shadow .11s ease,color .11s ease,border-color .11s ease}
+@media(max-width:480px){.brand-logo{width:28px;height:28px}}

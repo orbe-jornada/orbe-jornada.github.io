@@ -51,8 +51,8 @@ const scenes={
  arena:"https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=1200&auto=format&fit=crop",
  mystery:"https://images.unsplash.com/photo-1478131143081-80f7f84ca84d?w=1200&auto=format&fit=crop"
 };
-const SAVE="orbe-purple-v3";
-let config={region:"Kanto",mode:"normal",difficulty:"normal"},state=null,current=null,result=null,starters=[],starterIndex=-1,locked=false,screen="home",pending=null;
+const SAVE="orbe-purple-v4", LEGACY_SAVE="orbe-purple-v3", ARCHIVE="orbe-careers-v4";
+let config={region:"Kanto",mode:"normal",difficulty:"normal",goal:"champion"},state=null,current=null,result=null,starters=[],starterIndex=-1,locked=false,screen="home",pending=null;
 let catalog=[],pools={},metaCache=new Map(),apiOffline=false,toastTimer;
 const names=["Kai","Luna","Dante","Maya","Raven","Noah","Íris","Akira","Nicolas","Sofia","Victor","Éris","Nina","Caio","Zion","Léo"];
 const personalities=["Prodígio competitivo","Estrategista paciente","Provocador incansável","Amigo leal","Ambicioso misterioso","Especialista em duelos"];
@@ -81,6 +81,12 @@ function evolutionOptions(chain,id){
  let node;const walk=n=>{if(parseId(n.species.url)===id)node=n;else n.evolves_to.forEach(walk)};walk(chain);
  return (node?.evolves_to||[]).flatMap(n=>n.evolution_details.map(d=>({id:parseId(n.species.url),name:n.species.name,level:d.min_level||0,trigger:d.trigger?.name||"",happiness:d.min_happiness||0,item:d.item?.name||"",held:d.held_item?.name||"",special:!!(d.min_affection||d.min_beauty||d.known_move||d.known_move_type||d.location||d.needs_overworld_rain||d.party_species||d.party_type||d.relative_physical_stats!==null&&d.relative_physical_stats!==undefined||d.trade_species||d.turn_upside_down||d.gender||d.time_of_day)})))
 }
+const evolutionChains=new Map();
+async function loadEvolutionChain(url){
+ if(evolutionChains.has(url))return evolutionChains.get(url);
+ const request=api(url,3500);evolutionChains.set(url,request);
+ try{return await request}catch(e){evolutionChains.delete(url);throw e}
+}
 async function meta(id,fallbackName){
  if(metaCache.has(id))return metaCache.get(id);
  const fallback=localDex[id];
@@ -89,8 +95,8 @@ async function meta(id,fallbackName){
  if(!apiOffline){
   try{
    const [s,p]=await Promise.all([api(base+"pokemon-species/"+id),api(base+"pokemon/"+id)]);
-   m={id,name:s.name,types:p.types.map(t=>t.type.name),bst:p.stats.reduce((a,b)=>a+b.base_stat,0),rate:s.capture_rate,legendary:s.is_legendary,mythical:s.is_mythical,evolutions:fallback?.evolutions||[]};
-   if(s.evolution_chain?.url)try{const chain=await api(s.evolution_chain.url,4500);m.evolutions=evolutionOptions(chain.chain,id)}catch{}
+   m={id,name:s.name,types:p.types.map(t=>t.type.name),bst:p.stats.reduce((a,b)=>a+b.base_stat,0),rate:s.capture_rate,legendary:s.is_legendary,mythical:s.is_mythical,evolutions:fallback?.evolutions||[],evolutionKnown:false,evolutionUrl:s.evolution_chain?.url||null};
+   if(m.evolutionUrl)try{const chain=await loadEvolutionChain(m.evolutionUrl);m.evolutions=evolutionOptions(chain.chain,id);m.evolutionKnown=true}catch{}
   }catch{if(!fallback&&allRare.has(id)){m.rate=3;m.bst=620}}
  }
  if(m.legendary||m.mythical){m.rate=Math.min(m.rate,10)}
@@ -98,19 +104,24 @@ async function meta(id,fallbackName){
 }
 function makeMon(m,level=5){return {...m,uid:Math.random().toString(36).slice(2,10),level:clamp(level,1,100),xp:0,hp:100,bond:55,shiny:Math.random()<1/512}}
 function rarity(p){if(p.mythical)return"Mítico";if(p.legendary)return"Lendário";if(p.rate<=15||p.bst>=570)return"Muito raro";if(p.rate<=55||p.bst>=480)return"Raro";if(p.rate<=120)return"Incomum";return"Comum"}
-function difficulty(){return state?.difficulty==="easy"?9:state?.difficulty==="hard"?-12:0}
+function difficulty(){return state?.difficulty==="easy"?8:state?.difficulty==="hard"?-9:0}
 function odds(n){return clamp(Math.round(n+difficulty()),3,95)}
 function partyPower(){const ready=state.team.filter(p=>p.hp>0);if(!ready.length)return 0;const vals=ready.map(p=>p.level*(.65+p.bst/850)*(.55+p.hp/220)*(0.86+p.bond/320)).sort((a,b)=>b-a);return vals[0]+vals.slice(1,4).reduce((a,v)=>a+v*.28,0)}
 function battleChance(target,type="normal",bonus=0){if(!state.team.some(p=>p.hp>0))return 0;const usable=state.team.filter(p=>p.hp>0);const adv=usable.some(p=>p.types.some(t=>strongAgainst[t]?.includes(type)))?10:0;const dis=usable.every(p=>p.types.some(t=>strongAgainst[type]?.includes(t)))?7:0;return odds(48+(partyPower()-target)*1.18+adv-dis+bonus+(state.skill-20)*.22)}
-function captureChance(p,boost=0){const baseRate=9+Math.sqrt(Math.max(1,p.rate)/255)*65;return clamp(Math.round(baseRate+(100-p.hp)*.25+(maxLevel()-p.level)*.65-(p.bst-300)*.055+boost+difficulty()*.65),2,p.legendary||p.mythical?22:95)}
 const maxLevel=()=>Math.max(1,...state.team.map(p=>p.level));
-function save(){if(!state)return;try{localStorage.setItem(SAVE,JSON.stringify({version:3,state,current,result,pending}));$("save-status").textContent="Salvo neste navegador"}catch{$("save-status").textContent="Não foi possível salvar"}updateResume()}
-function readSave(){try{const data=JSON.parse(localStorage.getItem(SAVE));return data?.version===3&&data.state?data:null}catch{return null}}
+function captureChance(p,boost=0){
+ const rate=clamp(p.rate||45,1,255),baseRate=15+Math.sqrt(rate/255)*52;
+ const raw=baseRate+(100-p.hp)*.40+clamp((maxLevel()-p.level)*.6,-9,9)-Math.max(0,(p.bst||360)-360)*.035+boost+difficulty()*.5;
+ const cap=p.legendary||p.mythical?(boost>=25?25:18):rate<=15?52:91;
+ return clamp(Math.round(raw),3,cap)
+}
+function save(){if(!state)return;try{localStorage.setItem(SAVE,JSON.stringify({version:4,state,current,result,pending}));$("save-status").textContent="Salvo neste navegador"}catch{$("save-status").textContent="Não foi possível salvar"}updateResume()}
+function readSave(){try{const data=JSON.parse(localStorage.getItem(SAVE)||localStorage.getItem(LEGACY_SAVE));if(!data?.state||![3,4].includes(data.version))return null;const st=data.state;Object.assign(st,{health:st.health??100,confidence:st.confidence??50,goal:st.goal||"champion",titles:st.titles||(st.champion?[st.region]:[]),regions:st.regions||[st.region],crisis:st.crisis||0,streak:st.streak||0,news:st.news||[],achievements:st.achievements||[],careerId:st.careerId||crypto.randomUUID?.()||String(Date.now())});delete st.limit;return data}catch{return null}}
 function updateResume(){const found=readSave();$("resume-btn").hidden=!found;$("home-resume").hidden=!found}
 function showScreen(id){screen=id;document.querySelectorAll(".screen").forEach(e=>e.hidden=e.id!==id);window.scrollTo(0,0)}
 function toast(msg){$("toast").textContent=msg;$("toast").classList.add("visible");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.remove("visible"),3000)}
 function selectGroup(id,options,key){$(id).innerHTML=options.map(([value,label,desc])=>'<button class="pick" type="button" data-val="'+esc(value)+'" aria-pressed="'+(config[key]===value)+'">'+(desc?'<strong>'+esc(label)+'</strong><small>'+esc(desc)+'</small>':esc(label))+'</button>').join("");$(id).querySelectorAll("button").forEach(b=>b.onclick=()=>{config[key]=b.dataset.val;selectGroup(id,options,key)})}
-function setup(){selectGroup("regions",Object.keys(regionData).map(r=>[r,r]),"region");selectGroup("modes",[["normal","Normal","Dias agrupados, evolução mais rápida. Até 125 decisões."],["epic","Jornada Épica","Passo a passo, mais oportunidades. Até 200 decisões."]],"mode");selectGroup("difficulties",[["easy","Fácil"],["normal","Normal"],["hard","Difícil"]],"difficulty")}
+function setup(){selectGroup("regions",Object.keys(regionData).map(r=>[r,r]),"region");selectGroup("modes",[["normal","Normal","Capítulos mais rápidos, foco nas conquistas e na Liga."],["epic","Jornada Épica","Mais acontecimentos entre desafios, com a mesma progressão."]],"mode");selectGroup("difficulties",[["easy","Fácil","Margem maior para aprender"],["normal","Normal","Planejamento, risco e progressão"],["hard","Difícil","Menos margem de erro, mas com preparação"]],"difficulty");selectGroup("goals",[["champion","Campeão","Conquistar títulos"],["collector","Colecionador","Capturar espécies variadas"],["explorer","Explorador","Conhecer várias regiões"],["strategist","Estrategista","Vencer com eficiência"],["specialist","Especialista","Desenvolver seus parceiros"]],"goal")}
 function newGame(){if(locked)return;showScreen("creation");setup()}
 function confirmNew(){if(readSave()&&!state?.ended){openModal("Começar nova jornada?",'<p class="modal-copy">A carreira salva só será substituída quando você confirmar seu novo parceiro.</p><div class="modal-controls"><button class="btn secondary" id="cancel-new">Cancelar</button><button class="btn primary" id="confirm-new">Criar treinador</button></div>');$("cancel-new").onclick=closeModal;$("confirm-new").onclick=()=>{closeModal();newGame()}}else newGame()}
 async function drawStarters(e){
@@ -125,11 +136,11 @@ async function drawStarters(e){
 function renderStarters(){$("starter-cards").innerHTML=starters.map((p,i)=>'<button class="starter-card '+(i===starterIndex?"selected":"")+'" data-index="'+i+'" aria-pressed="'+(i===starterIndex)+'">'+img(p)+'<h3>'+esc(cap(p.name))+'</h3><p>'+esc(p.types.map(t=>typeNames[t]||t).join(" · "))+' • Nv. 5</p><span class="rarity">'+rarity(p)+'</span></button>').join("");$("starter-cards").querySelectorAll("button").forEach(b=>b.onclick=()=>{starterIndex=+b.dataset.index;renderStarters();$("starter-status").textContent=cap(starters[starterIndex].name)+" será seu parceiro."});$("begin-career").disabled=starterIndex<0}
 function startCareer(){
  if(locked||starterIndex<0)return;const starter=makeMon(starters[starterIndex]);let rivals=[];const used=new Set();for(let i=0;i<3;i++){let name;do{name=pick(names)}while(used.has(name));used.add(name);rivals.push({name,personality:personalities[(i*2+rand(0,1))%personalities.length],team:[makeMon(starters[(starterIndex+i+1)%3],rand(5,8))],wins:0,losses:0,badges:0,relation:i===0?10:i===1?-15:0})}
- state={...config,age:10,day:1,steps:0,limit:config.mode==="epic"?200:125,team:[starter],storage:[],lost:[],rivals,money:650,balls:7,great:1,ultra:0,potions:3,stone:0,reputation:20,skill:20,wins:0,losses:0,captures:0,escapes:0,evolutions:0,badges:0,gymStudy:0,league:0,champion:false,championships:0,successes:0,failures:0,history:[],seen:[],flags:{},recent:[],ended:false};
- result=null;pending=null;history("Sua jornada começou com "+cap(starter.name)+".","good");showScreen("game");generateEvent("meet");
+ state={...config,age:10,day:1,steps:0,careerId:crypto.randomUUID?.()||String(Date.now()),health:100,confidence:50,crisis:0,streak:0,titles:[],regions:[config.region],news:[],achievements:[],team:[starter],storage:[],lost:[],rivals,money:650,balls:7,great:1,ultra:0,potions:3,stone:0,reputation:20,skill:20,wins:0,losses:0,captures:0,escapes:0,evolutions:0,badges:0,gymStudy:0,league:0,champion:false,championships:0,successes:0,failures:0,history:[],seen:[],flags:{},recent:[],ended:false};
+ state.journey=newJourney();result=null;pending=null;history("Sua jornada começou com "+cap(starter.name)+".","good");showScreen("game");generateEvent("meet");
 }
 function history(text,kind=""){state.history.unshift({day:state.day,text,kind});if(state.history.length>240)state.history.pop()}
-function readResume(){if(locked)return;const data=readSave();if(!data)return;({state,current,result,pending}=data);if(state.ended){renderFinal();showScreen("final");return}showScreen("game");renderSidebars();if(current)renderEvent();else generateEvent();if(result)renderResult()}
+function readResume(){if(locked)return;const data=readSave();if(!data)return;({state,current,result,pending}=data);if(state.ended){renderFinal();showScreen("final");window.ORBE_RANKING?.finished(state,false);return}if(!state.journey&&!result&&!current?.committed){current=null;pending=null}ensureJourney();showScreen("game");renderSidebars();if(current){if(!result)prepareBattle(current);renderEvent();if(current.committed&&!result)resolveChoice(current.committed.index)}else generateEvent();if(result)renderResult()}
 /* Eventos: escolhas carregam efeitos explícitos e serializáveis. */
 const choice=(label,detail,chance,goodText,badText,good={},bad={},kind="roll",cost={})=>({label,detail,chance:clamp(Math.round(chance),0,100),goodText,badText,good,bad,kind,cost});
 const event=(id,title,description,scene,choices,extra={})=>({id,title,description,scene,choices,...extra});
@@ -137,23 +148,30 @@ const opt=(label,detail,n,goodText,badText,good,bad)=>choice(label,detail,n===10
 const safe=(label,text,fx={})=>choice(label,"Sem risco direto",100,text,"",fx,{});
 const sceneSymbol={forest:"✦",road:"◇",night:"☾",arena:"◆",mystery:"◎"};
 async function getRival(index){const r=state.rivals[index];return r}
-function battleOpt(label,detail,n,goodText,badText,good={},bad={},kind="roll",cost={}){return choice(label,detail,n,goodText,badText,{win:1,xp:90,skill:2,damage:10,...good},{loss:1,xp:32,damage:28,rep:-4,...bad},kind,cost)}
+function battleOpt(label,detail,n,goodText,badText,good={},bad={},kind="roll",cost={}){return choice(label,detail,n,goodText,badText,{win:1,xp:125,skill:2,damage:12,...good},{loss:1,xp:78,damage:26,rep:-3,...bad},kind,cost)}
 async function wildEvent(existing=null,rare=false){
  let p=existing;
  if(!p){const pool=await regionalPool(state.region);let entry;
  if(rare){const regionalRare=regionData[state.region].rare.map(id=>catalog.find(x=>x.id===id)).filter(Boolean);entry=regionalRare.length?pick(regionalRare):pick(pool)}
- else{const normal=pool.filter(x=>!allRare.has(x.id));entry=pick(normal.length?normal:pool)}
- const m=await meta(entry.id,entry.name);
- const lv=rare?rand(Math.max(12,maxLevel()+5),Math.max(15,maxLevel()+17)):rand(Math.max(2,maxLevel()-6),Math.max(4,maxLevel()+5));
- p=makeMon(m,lv);p.hp=100;
+ else{
+  const normal=pool.filter(x=>!allRare.has(x.id)),owned=new Set([...state.team,...state.storage,...state.lost].map(x=>x.id));
+  const different=normal.filter(x=>!owned.has(x.id));entry=pick(different.length&&Math.random()<.8?different:normal.length?normal:pool)
  }
- const n=cap(p.name),tag=rarity(p);const opts=[];
- function throwBall(key,label,bonus){if(state[key]>0)opts.push(choice("Lançar "+label,"Usa 1 • "+state[key]+" disponível(is)",captureChance(p,bonus),n+" foi capturado!",n+" escapou da bola!",{capture:1,rep:2,xp:22},{wildEscape:1,damage:rare?12:0},"capture",{[key]:1}))}
+ const m=await meta(entry.id,entry.name);
+ const natural=Math.max(3,Math.min(maxLevel()+1,6+state.badges*(state.region==="Alola"?5:3)+Math.max(0,maxLevel()-14)*.45));
+ const lv=rare?rand(Math.round(natural)+2,Math.round(natural)+5):rand(Math.max(2,Math.round(natural)-3),Math.round(natural)+2);
+ p=makeMon(m,lv);p.hp=100;p.attempts=0;
+ }
+ const n=cap(p.name),tag=rarity(p),attempts=p.attempts||0,canRetry=!rare&&attempts<1;
+ const opts=[];
+ function throwBall(key,label,bonus){
+  if(state[key]>0)opts.push(choice("Lançar "+label,"Usa 1 • "+state[key]+" disponível(is)"+(canRetry?" • há uma segunda chance":""),captureChance(p,bonus),n+" foi capturado!",canRetry?n+" escapou da bola, mas ainda está por perto.":n+" fugiu.",{capture:1,rep:2,xp:55},canRetry?{retryWild:1,attempt:1,xp:18}:{wildEscape:1,xp:22,damage:rare?8:0},"capture",{[key]:1}))
+ }
  throwBall("balls","Poké Bola",0);throwBall("great","Great Ball",14);throwBall("ultra","Ultra Ball",25);
- if(p.hp>25&&state.team.some(x=>x.hp>0))opts.push(choice("Enfraquecer "+n,"Reduz HP selvagem; melhora a captura",battleChance(p.level*(.9+p.bst/700),p.types[0],12),n+" ficou enfraquecido. Tente capturar agora!",n+" contra-atacou e desapareceu.",{weaken:1,xp:20,damage:8},{wildEscape:1,damage:22,xp:10},"weaken"));
- if(!opts.length&&state.money>=80)opts.push(choice("Comprar uma Poké Bola","-80 moedas; o encontro continua",100,"Você usou seus suprimentos de emergência.","",{money:-80,balls:1,retryWild:1},{}));
- opts.push(safe("Deixar ir","Você deixou "+n+" seguir livre.",{wildEscape:1,bond:1}));
- return event(rare?"legend":"wild",rare?"Uma presença extraordinária!":"Encontro selvagem",n+" apareceu no caminho. "+tag+" • Nv. "+p.level+" • HP "+p.hp+"%.",rare?"night":"forest",opts,{mon:p,tag,rare})
+ if(p.hp>65&&state.team.some(x=>x.hp>0))opts.push(choice("Enfraquecer "+n,"Reduz o HP e aumenta a chance de captura",battleChance(p.level*(.9+p.bst/700),p.types[0],12),n+" ficou enfraquecido. Aproveite a abertura!",n+" se assustou e saiu do alcance.",{weaken:1,xp:65,damage:7},{wildEscape:1,damage:15,xp:35},"weaken"));
+ if(state.balls+state.great+state.ultra===0&&state.money>=80)opts.push(choice("Usar suprimentos de emergência","80 moedas • uma bola; encontro continua",100,"Você preparou mais uma tentativa.","",{money:-80,balls:1,retryWild:1},{}));
+ opts.push(safe("Deixar ir","Você respeitou o encontro e seguiu a rota.",{wildEscape:1,bond:1,xp:18}));
+ return event(rare?"legend":"wild",rare?"Uma descoberta extraordinária":attempts?"Uma última chance de captura":"Encontro na rota",n+" apareceu perto de "+nextDestination()+". "+tag+" • Nv. "+p.level+" • HP "+p.hp+"%."+(attempts?" Você pode tentar novamente antes que ele fuja.":""),rare?"night":"forest",opts,{mon:p,tag,rare})
 }
 function meetEvent(){
  const r=state.rivals[0];
@@ -162,8 +180,8 @@ function meetEvent(){
  opt("Propor uma rivalidade amigável","Pode virar um aliado durante a carreira",72,r.name+" aceitou viajar na mesma direção.",r.name+" preferiu seguir sozinho.",{relation:14,rival:0,rep:4},{relation:-3,rival:0}),
  safe("Seguir seu próprio caminho","Você partiu para explorar a região.")],{mon:r.team[0],rival:0,tag:"Rivalidade"})
 }
-async function rivalEvent(stake=false){
- const index=stake?1:rand(0,2),r=await getRival(index);let enemy=pick(r.team),name=cap(enemy.name);const target=r.team.reduce((s,p,i)=>s+p.level*(i?.4:1),0)*1.15;
+async function rivalEvent(stake=false,forcedIndex=null){
+ const index=forcedIndex??(stake?1:rand(0,2)),r=await getRival(index);let source=pick(r.team),enemy={...source,level:Math.min(source.level, maxLevel()+(state.difficulty==="hard"?4:2)),hp:100},name=cap(enemy.name);const target=r.team.reduce((s,p,i)=>s+p.level*(i?.4:1),0)*1.15;
  const my=state.team[0];if(stake&&my){
  return event("stake","Uma batalha valendo parceiros",r.name+" propõe uma disputa: seu "+cap(my.name)+" contra o "+name+" dele. Você decide se aceita.","arena",[
  battleOpt("Aceitar a disputa","Vitória: ganha "+name+" • derrota: perde "+cap(my.name),battleChance(target,enemy.types[0],-7),"Você venceu a disputa e recebeu "+name+".",r.name+" venceu. "+cap(my.name)+" deixou sua equipe.",{rival:index,stakeWin:1,rep:9},{rival:index,stakeLoss:1,rep:-8,damage:24},"stakes"),
@@ -175,36 +193,44 @@ async function rivalEvent(stake=false){
  battleOpt("Preparar uma estratégia defensiva","Menor desgaste; recompensa menor",battleChance(target,enemy.types[0],9),"Sua estratégia funcionou.","O rival quebrou sua defesa.",{rival:index,xp:65,damage:5,rep:4},{rival:index,damage:16}),
  safe("Adiar o confronto","Você decidiu não enfrentar "+r.name+" agora.",{rival:index,relation:-2})],{mon:enemy,rival:index,tag:"Rivalidade"})
 }
+function stageLevel(league=false){
+ const index=league?state.league:state.badges;
+ const base=league?(state.region==="Alola"?30:31)+index*3.5:(state.region==="Alola"?8+index*6:8+index*3.4);
+ // Milestone, not elapsed calendar; a new region remains a distinct chapter.
+ const intended=base+Math.min(6,state.titles.length*3);
+ const gap=state.difficulty==="hard"?3:state.difficulty==="easy"?0:2;
+ return clamp(Math.round(Math.min(intended,maxLevel()+gap)),4,95)
+}
 async function gymEvent(){
  const r=regionData[state.region],i=state.badges,city=r.gyms[i];if(!city)return leagueEvent();
- const n=await meta(r.aces[i],nameFor(r.aces[i]));const lvl=state.region==="Alola"?13+i*10:12+i*5;const enemy=makeMon(n,lvl);const target=lvl*(1.15+Math.min(i,5)*.06);
- const bc=battleChance(target,r.types[i],state.gymStudy);
- const label=state.region==="Alola"?"provação":"ginásio";
- return event("gym","Desafio de "+city,"O "+label+" de "+(typeNames[r.types[i]]||r.types[i])+" coloca "+cap(enemy.name)+" (Nv. "+lvl+") à sua frente.","arena",[
- battleOpt("Disputar "+(state.region==="Alola"?"a provação":"a insígnia"),"Vitória: conquista o desafio • derrota: desgaste",bc,"Você conquistou o desafio de "+city+"!",city+" venceu. A insígnia terá de esperar.",{badge:1,rep:10,money:350,xp:125,damage:18},{damage:35,rep:-5,money:-80},"badge"),
- battleOpt("Usar uma abordagem agressiva","Maior recompensa, muito mais desgaste",battleChance(target,r.types[i],state.gymStudy-8),"Uma vitória incrível em "+city+"!", "A estratégia agressiva falhou.",{badge:1,rep:15,money:460,xp:150,damage:20},{damage:45,rep:-7,money:-120},"badge"),
- opt("Observar a arena e estudar o adversário","Melhora a próxima tentativa",70,"Você anotou padrões úteis para a revanche.","O estudo não revelou nenhuma vantagem.",{study:9,skill:2,xp:20},{study:2,xp:8}),
- safe("Adiar a batalha","Você decidiu preparar sua equipe antes do desafio.",{xp:12,bond:2})],{mon:enemy,tag:"Desafio regional",badgeIndex:i})
+ const n=await meta(r.aces[i],nameFor(r.aces[i])),lvl=stageLevel(false),enemy=makeMon(n,lvl);
+ const target=lvl*(1.05+Math.min(i,5)*.03),bc=battleChance(target,r.types[i],state.gymStudy);
+ const label=state.region==="Alola"?"provação":"ginásio",reward=state.region==="Alola"?"a provação":"a insígnia";
+ return event("gym",(ensureJourney().stageLosses?"Revanche em ":"Desafio de ")+city,"O "+label+" é o próximo marco da sua carreira. Seu adversário: "+cap(enemy.name)+" (Nv. "+lvl+"). "+(state.gymStudy?"Preparação acumulada: +"+state.gymStudy+" pontos.":"Escolha a estratégia e o parceiro mais adequado."),"arena",[
+ battleOpt("Disputar "+reward,"Vitória: conquista regional • derrota: preparação para revanche",bc,"Você conquistou o desafio de "+city+"!",city+" venceu. Haverá uma revanche após o treino.",{badge:1,rep:10,money:350,xp:170,damage:14},{xp:105,damage:28,rep:-4,money:-60},"badge"),
+ battleOpt("Usar uma estratégia defensiva","Mesma conquista; menor prêmio e menor desgaste",battleChance(target,r.types[i],state.gymStudy+7),"Sua leitura do combate garantiu a conquista!","A defesa não foi suficiente. Você poderá voltar mais preparado.",{badge:1,rep:7,money:220,xp:140,damage:7},{xp:100,damage:16,rep:-2,money:-40},"badge"),
+ opt("Estudar o adversário antes de voltar","Preparação, experiência e menos risco",82,"Você analisou os movimentos e preparou a revanche.","O estudo revelou pelo menos uma fraqueza.",{study:10,skill:2,xp:130,heal:15},{study:4,xp:65,heal:8}),
+ safe("Adiar para preparar a equipe","Você abriu espaço para uma sessão de preparação.",{bond:3,xp:35,heal:10})],{mon:enemy,tag:"Desafio regional",badgeIndex:i})
 }
 async function leagueEvent(){
- if(state.champion)return cityEvent("champion");
+ if(state.champion)return epilogueEvent();
  const stage=state.league,labels=["Classificatórias","Quartas de final","Semifinal","Final regional"];
- const rival=state.rivals[stage%3],enemy=pick(rival.team),lv=34+stage*6;
- const p={...enemy,level:Math.max(enemy.level,lv)};
- return event("league","Liga regional • "+labels[stage], "A torcida lota a arena. Seu adversário usa "+cap(p.name)+" (Nv. "+p.level+").","arena",[
- battleOpt("Disputar a rodada","Vitória: avança • derrota: nova oportunidade futura",battleChance(lv*1.4,p.types[0],state.gymStudy/2),"Você avançou na Liga!", "A Liga terminou para você nesta tentativa.",{league:1,rep:14,money:500,xp:155,damage:22},{leagueReset:1,damage:42,rep:-10,money:-160},"league"),
- opt("Analisar o adversário antes do combate","Aumenta a preparação da próxima tentativa",65,"Você identificou uma abertura.","O adversário mudou sua estratégia.",{study:8,skill:3,xp:25},{study:0,xp:10}),
- safe("Não competir agora","Você abriu mão da rodada neste momento.",{rep:-2})],{mon:p,tag:"Liga regional"})
+ const rival=state.rivals[stage%3],enemy=pick(rival.team),lv=stageLevel(true),p={...enemy,level:lv,hp:100};
+ return event("league","Liga regional • "+labels[stage],(ensureJourney().stageLosses?"A repescagem leva você de volta a esta fase. ":"")+"Seu adversário usa "+cap(p.name)+" (Nv. "+p.level+"). "+(state.gymStudy?"Preparação: +"+state.gymStudy+" pontos.":"O título está mais perto, mas cada rodada exige uma decisão."),"arena",[
+ battleOpt("Disputar a rodada","Vitória: próxima fase • derrota: repescagem e treino",battleChance(lv*1.15,p.types[0],state.gymStudy),"Você avançou na Liga!","Você perdeu esta rodada. A campanha continua pela repescagem.",{league:1,rep:14,money:440,xp:185,damage:17},{leagueReset:1,xp:115,damage:30,rep:-6,money:-100},"league"),
+ battleOpt("Montar uma estratégia defensiva","Menor prêmio, mesma classificação, menos desgaste",battleChance(lv*1.15,p.types[0],state.gymStudy+7),"Sua estratégia garantiu a vaga!","O adversário encontrou uma abertura; a repescagem está disponível.",{league:1,rep:10,money:260,xp:155,damage:9},{leagueReset:1,xp:110,damage:17,rep:-4,money:-60},"league"),
+ opt("Analisar o adversário antes do combate","Treino e vantagem para a próxima tentativa",81,"Você identificou uma abertura.","Você saiu com algumas anotações úteis.",{study:10,skill:2,xp:135,heal:15},{study:4,xp:65,heal:8}),
+ safe("Entrar na próxima sessão de preparação","Você escolheu recuperar a equipe antes da rodada.",{bond:4,heal:15,xp:40})],{mon:p,tag:"Liga regional"})
 }
 function cityEvent(id){
  if(id==="champion")return event("champion","A vida depois do título","Você conquistou a Liga regional. A imprensa quer saber o seu próximo passo.","arena",[
  opt("Participar de exibição beneficente","Reputação e uma batalha especial",battleChance(52,"normal",5),"O público celebrou sua exibição.","O desafiante roubou os holofotes.",{win:1,rep:8,xp:80,money:250},{loss:1,rep:-4,damage:26,xp:25}),
- safe("Continuar explorando","Sua carreira continua além da Liga.",{bond:3}),
+ ...Object.keys(regionData).filter(x=>x!==state.region).map(x=>safe("Viajar para "+x,"Você iniciou um novo capítulo em "+x+".",{travel:x})),
  safe("Encerrar como campeão","Seu legado será registrado agora.",{retire:1})],{tag:"Hall da fama"});
  return event("supplies","Mercado de estrada","Uma comerciante oferece suprimentos a um preço especial.","road",[
- ...(state.money>=180?[choice("Comprar kit de viagem","180 moedas • 3 Poké Bolas e 1 poção",100,"Você abasteceu a mochila.","",{money:-180,balls:3,potions:1},{})]:[]),
- opt("Trabalhar na entrega de encomendas","Dinheiro e experiência com risco de atraso",66,"A entrega foi concluída. Você recebeu pagamento.","A encomenda atrasou e ninguém pagou o bônus.",{money:230,xp:35,rep:3},{damage:8,xp:10}),
- safe("Seguir viagem","Você guardou seu dinheiro.")],{tag:"Recursos"})
+ ...(state.money>=140?[choice("Comprar kit de viagem","140 moedas • 4 Poké Bolas e 1 poção",100,"Você abasteceu a mochila.","",{money:-140,balls:4,potions:1},{})]:[]),
+ opt("Negociar apoio da arena local","Possível auxílio financeiro para competir",57,"O clube apoiou sua carreira.","Não houve acordo.",{money:210,rep:2},{rep:-2}),
+ safe("Ajudar na organização do mercado","Você ajudou a comerciante e recebeu suprimentos básicos.",{balls:2,xp:30,money:30})],{tag:"Recursos"})
 }
 /* 36 histórias autorais: não são cenas ou textos copiados de outras obras. */
 const stories=[
@@ -212,7 +238,7 @@ const stories=[
  ["bridge","A ponte desabou","Uma enchente deixou viajantes presos do outro lado da margem.","road","Ajudar no resgate","Resgate arriscado; pode ferir a equipe",48,"Você ajudou os viajantes e recebeu reconhecimento.","A correnteza obrigou você a recuar.",{rep:12,money:180,xp:65},{damage:30,rep:-3},"Organizar ajuda local","Menor risco",76,"Todos atravessaram em segurança.","A travessia foi adiada.",{rep:5,bond:3},{money:-45}],
  ["ruins","As ruínas esquecidas","Símbolos luminosos levam a uma câmara que pode guardar um item raro.","night","Entrar na câmara","Pode descobrir item evolutivo",40,"Uma pedra de evolução estava escondida!","A passagem fechou e sua equipe ficou cansada.",{stone:1,rep:5,xp:60},{damage:30,money:-100},"Mapear a área","Descoberta menor",75,"O mapa valeu uma recompensa.","Você não encontrou uma rota útil.",{money:150,skill:2},{xp:10}],
  ["thief","A mochila sumiu","Um batedor levou parte de seus suprimentos na estação.","road","Correr atrás do ladrão","Recupera itens ou perde mais",50,"Você recuperou sua mochila e ganhou suprimentos.","O ladrão escapou com suas bolas.",{balls:3,rep:5,xp:45},{balls:-3,damage:15},"Pedir ajuda a guardas","Chance mais alta de recuperar parte",74,"A guarda recuperou parte dos itens.","O suspeito desapareceu.",{balls:1,money:70},{balls:-1}],
- ["mentor","Um ex-campeão","Um treinador veterano oferece uma sessão de avaliação da sua equipe.","arena","Aceitar o treino pesado","Muita experiência, risco de lesão",58,"O treino acelerou a evolução da equipe.","O excesso de esforço deixou seus parceiros exaustos.",{xp:150,skill:5,bond:3},{damage:32,xp:25},"Fazer treino técnico","Experiência moderada",80,"Você aprendeu um novo plano de combate.","Seu desempenho não convenceu o mentor.",{xp:65,skill:3},{xp:15}],
+ ["mentor","Um ex-campeão","Um treinador veterano oferece uma sessão de avaliação da sua equipe.","arena","Aceitar o treino pesado","Muita experiência, risco de lesão",58,"O treino acelerou a evolução da equipe.","O excesso de esforço deixou seus parceiros exaustos.",{xp:150,skill:5,bond:3,mentor:1},{damage:32,xp:25},"Fazer treino técnico","Experiência moderada",80,"Você aprendeu um novo plano de combate.","Seu desempenho não convenceu o mentor.",{xp:65,skill:3,mentor:1},{xp:15}],
  ["cave","O eco na caverna","Um brilho estranho aparece em uma fenda escura.","night","Explorar a fenda","Pode conseguir uma Ultra Ball",44,"Você encontrou suprimentos raros.","Uma queda de pedras bloqueou seu caminho.",{ultra:2,xp:65},{damage:27,money:-90},"Marcar a localização","Conserva energia",83,"Você vendeu a informação a um explorador.","A pista não interessou a ninguém.",{money:110,skill:1},{xp:8}],
  ["storm","Tempestade na montanha","O vento aumenta e sua equipe precisa decidir como atravessar.","night","Cortar caminho","Economiza tempo, grande risco",36,"Você encontrou um abrigo e uma recompensa.","Suprimentos foram perdidos na tempestade.",{money:220,xp:95},{damage:38,potions:-1,balls:-2},"Aguardar abrigo","Protege a equipe",85,"Vocês passaram pela tempestade ilesos.","A chuva estragou parte da comida.",{heal:8,bond:5},{money:-60}],
  ["press","Entrevista ao vivo","Um canal local quer conhecer o próximo grande treinador.","road","Prometer conquistar a Liga","Grande exposição",47,"A declaração chamou patrocinadores.","A promessa virou motivo de piada.",{money:350,rep:11},{rep:-9},"Falar sobre seus parceiros","Reputação mais estável",78,"O público gostou da sinceridade.", "A entrevista passou despercebida.",{rep:6,bond:4},{rep:-1}],
@@ -247,10 +273,10 @@ const stories=[
 ];
 function storyEvent(s){
  const [id,title,description,scene,a,ad,ac,at,af,ag,ab,b,bd,bc,bt,bf,bg,bb]=s;
- const my=state.team[0];const target=Math.max(8,6+state.steps*.27);
+ const my=state.team[0];const target=Math.max(6,maxLevel()+1);
  const n1=ac===null?battleChance(target,pick(Object.keys(typeNames)),2):odds(ac+(id==="contest"?((my?.bond||50)-50)*.1:0));
  const n2=bc===null?battleChance(target*.85,"normal",4):odds(bc);
- return event(id,title,description,scene,[choice(a,ad,n1,at,af,ag,ab),choice(b,bd,n2,bt,bf,bg,bb),safe("Não se envolver","Você seguiu viagem sem participar.",{xp:8})],{tag:scene==="arena"?"Desafio":scene==="night"?"Mistério":"Acontecimento"})
+ return event(id,title,description,scene,[choice(a,ad,n1,at,af,ag,ab),choice(b,bd,n2,bt,bf,bg,bb),safe("Não se envolver","Você seguiu viagem sem participar.")],{tag:scene==="arena"?"Desafio":scene==="night"?"Mistério":"Acontecimento"})
 }
 async function tradeEvent(){
  const pool=await regionalPool(state.region),p=pick(pool),offered=makeMon(await meta(p.id,p.name),Math.max(5,maxLevel()-1)),my=state.team[0];if(!my)return wildEvent();
@@ -267,41 +293,173 @@ function enemyEvent(){const victim=state.team[0];if(!victim)return cityEvent();r
  opt("Escapar protegendo os parceiros","Se falhar, perde suprimentos",68,"Vocês escaparam em segurança.","Os criminosos tomaram parte da mochila.",{bond:6},{balls:-3,money:-180,damage:12}),
  safe("Pedir reforços e abandonar a área","Você evitou o confronto e chamou ajuda.",{rep:2})],{mon:victim,stakeUid:victim.uid,tag:"Perigo"})
 }
-function careEvent(){return event("care","A equipe precisa se recuperar","Seus parceiros estão desgastados. Um posto de apoio está disponível.","road",[
- choice("Recuperar a equipe","Sem custo; abre mão de outras oportunidades",100,"A equipe descansou e voltou em segurança.","",{heal:100,bond:3},{}),
- opt("Treino leve com supervisão","Pode melhorar a técnica",65,"A equipe recuperou parte da energia e aprendeu técnicas.","O treino precisou ser interrompido.",{heal:30,xp:55,skill:2},{heal:8,damage:4}),
- safe("Prosseguir","Você optou por seguir sem recuperação.")],{tag:"Recuperação"})}
-/* Escolha de eventos: marcos, missões encadeadas e proteção contra repetição. */
+function careEvent(){return event("care","Pausa de recuperação","A equipe chegou ao posto de apoio antes de "+nextDestination()+". A energia é importante para vencer sem colocar a carreira em risco.","road",[
+ choice("Recuperar toda a equipe","Sem custo • recuperação e confiança",100,"A equipe descansou e voltou motivada.","",{heal:100,bond:5,health:12,confidence:10,xp:45},{}),
+ opt("Treino leve supervisionado","Experiência e recuperação parcial",77,"A equipe conseguiu treinar sem se esgotar.","O exercício foi interrompido, mas o repouso ajudou.",{heal:50,xp:150,skill:3,confidence:8},{heal:30,xp:75,confidence:4}),
+ safe("Prosseguir com cuidado","Você aproveitou parte do descanso e continuou.",{heal:20,xp:30,confidence:3})],{tag:"Recuperação"})}
+/* Progressão por capítulos. Calendário é narrativo; marcos, preparo e decisões guiam a carreira. */
+function newJourney(start=0){
+ const epic=state.mode==="epic";return {version:7,start,nextMilestone:start+(epic?5:4),stageLosses:0,prep:false,lastTraining:start-3,lastCare:start-9,nextEncounter:start+2,nextRival:start+6,lastRescue:start-9,epiloguePending:false,epilogueAt:0,reviewAt:start+(epic?105:76),arc:{club:false,rival:false,league:false,explore:false},trainingCount:0}
+}
+function ensureJourney(){
+ if(!state.journey||state.journey.version!==7)state.journey=newJourney(state.steps||0);
+ return state.journey
+}
+function nextDestination(){
+ const region=regionData[state.region];
+ return region.gyms[state.badges]||(state.champion?"o próximo objetivo":"a Liga regional")
+}
+function goalLabel(){
+ const s=state,goal=s.goal;
+ const unique=new Set([...s.team,...s.storage,...s.lost].map(x=>x.id)).size;
+ if(goal==="collector")return Math.min(unique,12)+"/12 espécies";
+ if(goal==="explorer")return Math.min(s.regions.length,3)+"/3 regiões";
+ if(goal==="strategist")return s.wins+"V • "+Math.round(s.wins/Math.max(1,s.wins+s.losses)*100)+"%";
+ if(goal==="specialist")return Math.min(3,s.team.filter(p=>p.level>=30).length)+"/3 no Nv. 30";
+ return s.titles.length?"Título conquistado":"Conquistar a Liga"
+}
+function preparationEvent(rematch=false){
+ const j=ensureJourney(),place=nextDestination(),names=["Treino de leitura","Sessão com um treinador local","Ajuste de ritmo da equipe","Revisão de estratégia"],idx=j.trainingCount++%names.length;
+ const lead=state.team[0],leadName=lead?cap(lead.name):"a equipe";
+ const desc=rematch?"Depois da derrota, você revisa o confronto em "+place+". A sessão permite recuperar energia e aumentar as chances da revanche.":"Antes de "+place+", um centro de treino oferece uma oportunidade para desenvolver "+leadName+" e os demais parceiros.";
+ const variations=[
+ [["Treinar contra padrões do próximo adversário","Experiência e preparação sem desgaste",100,"Você repetiu as situações difíceis até entender os movimentos.","",{xp:170,study:7,heal:28,confidence:6,skill:2}],["Tentar uma simulação avançada","Mais experiência, mas pode cansar a equipe",68,"A equipe dominou a estratégia avançada.","A simulação exigiu mais do que o previsto.",{xp:230,study:10,skill:3,heal:15,confidence:9},{xp:115,study:4,damage:10,confidence:3}]],
+ [["Treinar em dupla com um veterano","Aprendizado e recuperação moderada",100,"O veterano ajudou a corrigir a técnica.","",{xp:165,study:8,heal:26,bond:4,confidence:6}],["Aceitar circuito avançado","Mais XP se der certo; esforço adicional",67,"Seu desempenho impressionou o instrutor.","Você não concluiu o circuito, mas aprendeu com os erros.",{xp:240,study:10,skill:4,confidence:8},{xp:120,study:3,damage:12}]],
+ [["Trabalhar os parceiros menos experientes","Toda a equipe recebe XP e recupera energia",100,"Os parceiros mais novos acompanharam o ritmo.","",{xp:180,study:7,heal:32,bond:5,confidence:5}],["Disputar um teste de reação","Prática intensa, ganho maior ou desgaste",70,"A equipe melhorou a reação e a técnica.","O teste precisou ser interrompido.",{xp:225,study:10,skill:3,confidence:9},{xp:110,study:4,damage:8}]],
+ [["Rever os resultados e ajustar o plano","Recupera a confiança e melhora a preparação",100,"Os erros da última batalha viraram um plano claro.","",{xp:155,study:9,heal:35,confidence:10}],["Testar o plano sob pressão","Mais XP, com risco de cansaço",69,"O plano funcionou em condições difíceis.","A pressão revelou pontos que ainda precisam de treino.",{xp:230,study:12,skill:3,confidence:8},{xp:120,study:4,damage:10}]]
+ ];
+ const options=variations[idx].map(x=>choice(x[0],x[1],x[2]===100?100:odds(x[2]),x[3],x[4],x[5],x[6]||{}));
+ return event(rematch?"rematchPrep":"routePrep",names[idx]+(rematch?" • revanche":""),desc,"arena",options,{tag:rematch?"Preparação da revanche":"Desenvolvimento"})
+}
+function clubEvent(){
+ return event("clubInvite","Uma porta se abre no clube local","Sua primeira conquista chegou ao conhecimento de um clube de treinadores. Eles oferecem um teste de admissão antes do próximo desafio.","road",[
+ safe("Aceitar o convite","O clube marcou a sessão de avaliação.",{chain:"clubTrial",bond:3}),
+ opt("Negociar auxílio para a jornada","Uma ajuda em troca de participação no clube",70,"O clube ofereceu suprimentos e chamou você para treinar.","O clube não tem verba, mas mantém o convite.",{chain:"clubTrial",money:160,balls:2},{chain:"clubTrial"}),
+ safe("Seguir sem apoio","Você prefere desenvolver a equipe de forma independente.",{xp:55,confidence:3})],{tag:"Capítulo • apoio local"})
+}
+function clubTrialEvent(){
+ return event("clubTrial","O teste do clube","O instrutor observou sua equipe e propôs dois caminhos: aprender em conjunto ou tentar o circuito avançado.","arena",[
+ safe("Treinar com os membros do clube","Você aprendeu movimentos e ganhou auxílio pela participação.",{xp:180,study:5,heal:20,balls:2,confidence:7,money:90,mentor:1}),
+ opt("Tentar o circuito avançado","Recompensa maior, risco de desgaste",65,"O clube reconheceu sua técnica e ofereceu um pequeno bônus.","Você não completou o circuito, mas recebeu orientações.",{xp:240,study:8,money:210,rep:5,mentor:1},{xp:125,study:3,damage:10})],{tag:"Capítulo • treinamento"})
+}
+function rivalPromiseEvent(){
+ const r=state.rivals[1];
+ return event("rivalPromise","Uma proposta de "+r.name,r.name+" reconheceu seu avanço e quer saber se vocês podem aprender juntos antes do próximo desafio. A resposta mudará a relação entre vocês.","road",[
+ safe("Treinar juntos","Você aceitou marcar um treino técnico em dupla.",{rival:1,relation:14,chain:"rivalPractice"}),
+ opt("Propor uma disputa amistosa","Uma batalha em vez de uma parceria",75,"Seu rival aceitou uma disputa em condições justas.","O rival não gostou do tom, mas aceitou o desafio.",{rival:1,relation:6,chain:"rivalDuel"},{rival:1,relation:-6,chain:"rivalDuel"}),
+ safe("Recusar, sem criar atrito","Vocês seguiram em rotas diferentes.",{rival:1,relation:-1,xp:45})],{tag:"Capítulo • rivalidade"})
+}
+function rivalPracticeEvent(){
+ const r=state.rivals[1];
+ return event("rivalPractice","O treino combinado",r.name+" apareceu no local combinado. Vocês ensinaram estratégias um ao outro e trocaram experiências das últimas batalhas.","arena",[
+ safe("Praticar em dupla","O treino aumentou a confiança da equipe.",{xp:190,study:7,heal:24,confidence:9,rival:1,relation:8,skill:3}),
+ opt("Testar a estratégia do rival","Aprendizado maior, com risco de desgaste",68,"Você descobriu uma abordagem de combate mais eficiente.","A estratégia não combinava com sua equipe, mas trouxe experiência.",{xp:240,study:9,rival:1,relation:5,skill:4},{xp:120,study:4,damage:8})],{tag:"Capítulo • parceria"})
+}
+function leagueInvitation(){
+ return event("leagueInvite","A classificação para a Liga","Com todas as conquistas regionais, você recebeu a confirmação de que pode disputar a Liga. A equipe de apoio oferece uma última preparação.","arena",[
+ safe("Fazer a preparação oficial","Você chegou à competição descansado e com um plano.",{xp:180,study:9,heal:55,confidence:8,health:8}),
+ opt("Treinar com um finalista veterano","Mais experiência; teste exigente",72,"O veterano aprovou seu preparo.","O treino foi intenso, mas você levou dicas úteis.",{xp:260,study:12,heal:30,confidence:10},{xp:130,study:5,heal:14,confidence:4}),
+ safe("Entrar direto na competição","Você decidiu preservar seus recursos e seguir para a Liga.",{heal:20,confidence:4,xp:60})],{tag:"Capítulo • Liga"})
+}
+function epilogueEvent(){
+ const success=goalReached(state),goal=goalNames[state.goal]||"Campeão";
+ const options=[safe(success?"Concluir minha carreira":"Encerrar com este legado",success?"Você concluiu seu objetivo e decidiu registrar a trajetória.":"Você decidiu registrar as conquistas desta jornada.",{retire:1,finishChapter:1})];
+ if(!success)options.unshift(safe("Continuar buscando o objetivo","Você decidiu dedicar o próximo capítulo ao objetivo de "+goal+".",{focus:1,heal:35,confidence:5}));
+ else options.push(safe("Continuar a aventura","Você decidiu disputar novos desafios, sem encerrar agora.",{focus:1,heal:25}));
+ const unvisited=Object.keys(regionData).filter(r=>!state.regions.includes(r));
+ for(const r of (state.goal==="explorer"?unvisited.slice(0,3):unvisited.slice(0,2)))options.push(safe("Viajar para "+r,"Uma nova região começa. As conquistas atuais permanecem no histórico de títulos.",{travel:r}));
+ return event("epilogue",success?"Seu objetivo foi alcançado!":"O título abriu um novo capítulo","Você venceu a Liga de "+state.region+". "+(success?"O legado está pronto para ser registrado no ranking.":"Seu objetivo é "+goal+"; progresso: "+goalLabel()+". Você pode continuar a busca ou encerrar com orgulho."),"arena",options,{tag:"Conclusão da jornada"})
+}
+function reviewEvent(){
+ return event("review","Hora de avaliar a trajetória","Você completou uma etapa longa da carreira. Conquistas: "+state.badges+"/"+regionData[state.region].gyms.length+" • objetivo: "+goalLabel()+". Você pode continuar com a equipe ou registrar seu legado agora.","road",[
+ safe("Continuar rumo ao próximo marco","Você decidiu seguir com a jornada.",{extend:1,heal:24,confidence:5}),
+ safe("Registrar meu legado","Você encerrou esta etapa por decisão própria.",{retire:1})],{tag:"Ponto de decisão"})
+}
+function exploreEvent(){
+ const options=[safe("Permanecer na região","Você decidiu completar as conquistas daqui primeiro.",{xp:60})];
+ for(const r of Object.keys(regionData).filter(x=>!state.regions.includes(x)).slice(0,3))options.push(safe("Viajar para "+r,"Você iniciou outra etapa. O progresso regional atual dará lugar aos desafios da nova região.",{travel:r}));
+ return event("explore","Uma ligação para outras regiões","Há uma rota para conhecer novos lugares. Seu objetivo de explorar está em "+goalLabel()+". Seguir viagem reinicia as conquistas da região atual, mas mantém o time, as estatísticas e os títulos já obtidos.","road",options,{tag:"Objetivo • exploração"})
+}
+function routeStory(){
+ const j=ensureJourney(),early=state.badges<2,late=state.badges>=regionData[state.region].gyms.length-1;
+ const wanted=state.money<240?["delivery","research","sponsor","festival","rescue"]:state.team.some(p=>p.hp<55)?["medicine","friend","rivalhelp","campfire","research"]:early?["festival","mentor","race","research","campfire","abandoned","delivery","rivalhelp","bridge","secret","trade"]:late?["press","challenge","lab","rivalhelp","showdown","patrol","contest","research","evofair","obsidian","sponsor"]:["sponsor","lab","challenge","trade","secret","contest","race","research","evofair","rescue","news","obsidian","relic","rivalhelp","fake","storm","ruins","patrol"];
+ const fresh=stories.filter(x=>wanted.includes(x[0])&&!state.seen.includes(x[0])&&!state.recent.includes(x[0]));
+ const unseen=stories.filter(x=>!state.seen.includes(x[0])&&!state.recent.includes(x[0]));
+ const fallback=stories.filter(x=>wanted.includes(x[0])&&!state.recent.includes(x[0]));
+ return storyEvent(pick(fresh.length?fresh:unseen.length?unseen:fallback.length?fallback:stories))
+}
+function updateJourney(c,success,effects){
+ const j=ensureJourney(),id=current.id,fx=success?c.good:c.bad,epic=state.mode==="epic";
+ if(fx.chain)pending={type:fx.chain};
+ if(fx.focus){j.epiloguePending=false;j.epilogueAt=state.steps+(epic?9:6)}
+ if(fx.extend)j.reviewAt=state.steps+(epic?35:25);
+ if(fx.travel)return;
+ if(id==="routePrep"||id==="rematchPrep"||id==="clubTrial"||id==="rivalPractice"||id==="leagueInvite"){j.lastTraining=state.steps;j.prep=false}
+ if(id==="care")j.lastCare=state.steps;
+ if((id==="wild"||id==="legend")&&!pending)j.nextEncounter=state.steps+(state.goal==="collector"?3:state.team.length<3?4:epic?8:6);
+ if(id==="recover")j.lastRescue=state.steps;
+ if(id==="gym"||id==="league"){
+  const advanced=success&&(c.good.badge||c.good.league);
+  if(advanced){
+   j.stageLosses=0;j.prep=false;j.nextMilestone=state.steps+(id==="league"?(epic?4:2):(epic?4:3));
+   if(state.champion&&id==="league"){j.epiloguePending=true;j.epilogueAt=state.steps}
+  }else{
+   if(c.battle&&!success){j.stageLosses++;const old=state.gymStudy;state.gymStudy=Math.min(20,state.gymStudy+3);effects.push("Revanche: +"+(state.gymStudy-old)+" preparação");j.prep=true}
+   else j.prep=state.team.every(p=>p.hp<60)||maxLevel()<stageLevel(id==="league");
+   j.nextMilestone=state.steps+(epic?2:1)+(j.prep?1:0);
+  }
+ }
+ if(id==="epilogue"){j.epiloguePending=false;if(!fx.retire&&!fx.travel)j.epilogueAt=state.steps+(epic?9:6)}
+}
 async function generateEvent(force=null){
  if(!state||state.ended||locked)return;
- locked=true;renderSidebars();$("event-title").textContent="Explorando a região...";$("event-description").textContent="";$("event-choices").innerHTML="";$("event-outcome").innerHTML="";
+ ensureJourney();locked=true;renderSidebars();$("battle-controls").hidden=true;$("event-title").textContent="Explorando a região...";$("event-description").textContent="";$("event-choices").innerHTML="";$("event-outcome").innerHTML="";
  try{
+  const j=ensureJourney(),count=state.steps,limit=regionData[state.region].gyms.length,last=state.recent.at(-1),epic=state.mode==="epic";
   let next=null;
   if(force==="meet")next=meetEvent();
-  else if(pending){const task=pending;pending=null;if(task.type==="wild")next=await wildEvent(task.mon,task.rare);else if(task.type==="rare")next=await wildEvent(null,true);else if(task.type==="trade")next=await tradeEvent();else if(task.type==="rival")next=await rivalEvent()}
+  else if(pending){
+   const task=pending;pending=null;
+   if(task.type==="wild")next=await wildEvent(task.mon,task.rare);
+   else if(task.type==="rare")next=await surpriseEvent(true);
+   else if(task.type==="trade")next=await tradeEvent();
+   else if(task.type==="rivalDuel")next=await rivalEvent(false,1);
+   else if(task.type==="rival")next=await rivalEvent();
+   else if(task.type==="clubTrial")next=clubTrialEvent();
+   else if(task.type==="rivalPractice")next=rivalPracticeEvent()
+  }
   if(!next){
-   const count=state.steps,limit=regionData[state.region].gyms.length,last=state.recent.at(-1);
    if(!state.team.length&&state.storage.length)state.team.push(state.storage.shift());
    if(!state.team.length&&state.flags.stolen)next=rescueEvent();
    else if(!state.team.length){endCareer("Você perdeu todos os seus parceiros.");return}
-   else if(state.flags.stolen&&count%4===0&&last!=="recover")next=rescueEvent();
-   else if(state.team.every(p=>p.hp<15)&&last!=="care")next=careEvent();
-   else if(state.badges>=limit&&!state.champion&&count%4===0&&last!=="league")next=await leagueEvent();
-   else if(state.badges<limit&&count>=4&&count%5===0&&last!=="gym")next=await gymEvent();
-   else if(count%9===0&&count>0&&last!=="stake"&&count>9)next=await rivalEvent(true);
-   else if(count%7===0&&count>1&&last!=="rival")next=await rivalEvent();
-   else if(state.flags.enemy&&count%11===0&&last!=="enemyAttack")next=enemyEvent();
-   else if((count%4===1||state.team.length<3&&count%4===3)&&!["wild","legend"].includes(last))next=await wildEvent();
-   else if(Math.random()<.025&&count>10&&last!=="legend")next=await wildEvent(null,true);
-   else if(state.balls+state.great+state.ultra===0&&last!=="supplies")next=cityEvent();
-   else if(state.team.some(p=>p.hp<35)&&Math.random()<.27&&last!=="care")next=careEvent();
-   else if(state.champion&&count%11===0)next=cityEvent("champion");
-   else{
-    const unused=stories.filter(s=>!state.seen.includes(s[0])&&!state.recent.includes(s[0]));const pool=unused.length?unused:stories.filter(s=>!state.recent.includes(s[0]));
-    const s=pick(pool.length?pool:stories);next=storyEvent(s)
+   else if(state.flags.stolen&&count-j.lastRescue>=4&&last!=="recover")next=rescueEvent();
+   else if(state.health<38&&last!=="trainerInjury")next=injuryEvent();
+   else if(state.money<70&&last!=="crisis")next=crisisEvent();
+   else if(state.team.every(p=>p.hp<24))next=careEvent();
+   else if(j.epiloguePending||(state.champion&&count>=j.epilogueAt))next=epilogueEvent();
+   else if(count>=j.reviewAt&&last!=="review")next=reviewEvent();
+   else if(j.prep){next=preparationEvent(true)}
+   else if(state.badges>=limit&&!state.champion&&!j.arc.league){j.arc.league=true;next=leagueInvitation();j.nextMilestone=Math.max(j.nextMilestone,count+1)}
+   else if(!state.champion&&count>=j.nextMilestone){next=state.badges>=limit?await leagueEvent():await gymEvent()}
+   else if(!j.arc.club&&state.badges>=1){j.arc.club=true;next=clubEvent()}
+   else if(!j.arc.rival&&state.badges>=Math.ceil(limit/2)){j.arc.rival=true;next=rivalPromiseEvent()}
+   else if(state.goal==="explorer"&&!j.arc.explore&&state.badges>=Math.min(3,limit)&&state.regions.length<3){j.arc.explore=true;next=exploreEvent()}
+   else if(count-j.lastCare>=5&&state.team.some(p=>p.hp<22)&&state.team.filter(p=>p.hp>50).length<2)next=careEvent();
+   else if(state.team.some(p=>p.bond<20)&&!state.recent.includes("trust"))next=trustEvent();
+   else if(state.flags.enemy&&!state.flags.stolen&&!state.recent.includes("enemyAttack")&&count>5&&count%13===0)next=enemyEvent();
+   else if(state.champion&&state.goal==="specialist"&&count-j.lastTraining>=2)next=preparationEvent();
+   else if(state.champion&&state.goal==="strategist"&&count>=j.nextRival){j.nextRival=count+3;next=await rivalEvent()}
+   else if(state.balls+state.great+state.ultra===0&&state.money>=90&&!state.recent.includes("supplies"))next=cityEvent();
+   else if(count>=j.nextEncounter&&state.balls+state.great+state.ultra>0&&(state.team.length<4||state.goal==="collector"||Math.random()<.58)&&!["wild","legend","surprise"].includes(last)){
+    j.nextEncounter=count+(state.goal==="collector"?3:state.team.length<3?(epic?5:4):(epic?9:7));next=await wildEvent(null,false)
    }
+   else if(count-j.lastTraining>=(epic?7:5)){next=preparationEvent()}
+   else if(count>=j.nextRival&&!state.recent.includes("rival")&&!state.recent.includes("stake")){
+    j.nextRival=count+(epic?9:8);next=await rivalEvent(state.badges>=2&&state.team.length>=3&&Math.random()<.16)
+   }
+   else next=routeStory();
   }
-  current=next;result=null;state.recent.push(current.id);state.recent=state.recent.slice(-7);if(!state.seen.includes(current.id))state.seen.push(current.id);
+  current=next;prepareBattle(current);result=null;state.recent.push(current.id);state.recent=state.recent.slice(-10);if(!state.seen.includes(current.id))state.seen.push(current.id);
   renderEvent();renderSidebars();save();
  }catch(e){console.error(e);$("event-title").textContent="A rota ficou indisponível";$("event-description").textContent="A conexão com os dados falhou. Você pode tentar novamente sem perder a carreira.";$("event-choices").innerHTML='<button class="btn primary" id="retry-event">Tentar novamente</button>';$("retry-event").onclick=()=>generateEvent(force)}
  finally{locked=false;if(state&&!state.ended)renderSidebars()}
@@ -309,26 +467,26 @@ async function generateEvent(force=null){
 function renderSidebars(){
  if(!state)return;
  $("career-location").textContent=state.region.toUpperCase()+" • DIA "+state.day;
- $("career-heading").textContent=state.champion?"Campeão regional":state.badges?"A busca pela Liga":"O início da aventura";
- const progress=Math.min(100,Math.round(state.steps/state.limit*100));$("career-progress-label").textContent="Jornada • "+state.steps+" / "+state.limit+" decisões";$("career-progress-percent").textContent=progress+"%";$("career-progress-fill").style.width=progress+"%";
- $("profile").innerHTML='<div class="profile-name">'+esc(state.name)+'</div><p class="profile-meta">'+state.age+' anos · '+esc(state.region)+' · '+(state.mode==="epic"?"Jornada Épica":"Normal")+'</p><div class="mini-stats">'+[["Moedas",state.money],["Reputação",state.reputation],["Poké Bolas",state.balls],["Great / Ultra",state.great+" / "+state.ultra],["Poções",state.potions],["Técnica",state.skill]].map(([l,v])=>'<div class="mini-stat"><span>'+l+'</span><strong>'+v+'</strong></div>').join("")+'</div>';
+ $("career-heading").textContent=state.champion?"Campeão regional":state.badges===0?"O início da aventura":state.badges===regionData[state.region].gyms.length?"A busca pelo título":"Rumo a "+nextDestination();
+ const total=regionData[state.region].gyms.length, progress=Math.round(state.badges/total*100);$("career-progress-label").textContent=state.champion?"Liga conquistada":state.badges===total?"Liga regional • fase "+(state.league+1)+"/4":careerEra()+" • conquistas regionais";$("career-progress-percent").textContent=state.badges+"/"+total;$("career-progress-fill").style.width=progress+"%";
+ $("profile").innerHTML='<div class="profile-name">'+esc(state.name)+'</div><p class="profile-meta">'+state.age+' anos · '+esc(state.region)+' · '+(state.mode==="epic"?"Jornada Épica":"Normal")+'</p><div class="mini-stats">'+[["Saúde",state.health+"%"],["Confiança",state.confidence+"%"],["Moedas",state.money],["Reputação",state.reputation],["Poké Bolas",state.balls],["Great / Ultra",state.great+" / "+state.ultra],["Poções",state.potions],["Técnica",state.skill]].map(([l,v])=>'<div class="mini-stat"><span>'+l+'</span><strong>'+v+'</strong></div>').join("")+'</div>';
  $("team-count").textContent=state.team.length+"/6";$("team").innerHTML=Array.from({length:6},(_,i)=>{const p=state.team[i];return p?'<div class="party-member" title="HP '+p.hp+'% · Vínculo '+p.bond+' · XP '+p.xp+'"><div>'+img(p)+'</div><div class="party-info"><div class="party-name"><strong>'+esc(cap(p.name))+(p.shiny?" ✦":"")+'</strong><small>Nv. '+p.level+'</small></div><div class="hp-track"><i style="width:'+p.hp+'%;background:'+(p.hp<35?"var(--red)":"var(--green)")+'"></i></div><div class="xp-track"><i style="width:'+Math.min(100,p.xp/xpNeed(p)*100)+'%"></i></div></div></div>':'<div class="party-member empty"><span>+</span><span>Espaço livre</span></div>'}).join("");
  const r=regionData[state.region];$("badge-count").textContent=state.badges+"/"+r.gyms.length;
  $("badges").innerHTML=r.gyms.map((g,i)=>'<div class="badge-slot '+(i<state.badges?"won":"")+'" title="'+esc(g)+'"><strong>'+(i<state.badges?"✦":"◇")+'</strong><small>'+esc(g)+'</small></div>').join("");
  $("rivals").innerHTML=state.rivals.map(r=>'<div class="rival"><div class="rival-avatar">'+esc(r.name.slice(0,1))+'</div><div><strong>'+esc(r.name)+'</strong><small>'+esc(r.personality)+' · '+r.badges+' '+(state.region==="Alola"?"provações":"insígnias")+'</small><div class="rival-pokemon">'+r.team.map(p=>img(p)).join("")+'<small>'+r.wins+'V '+r.losses+'D</small></div></div></div>').join("");
- $("career-stats").innerHTML=[["Vitórias",state.wins],["Derrotas",state.losses],["Capturas",state.captures],["Evoluções",state.evolutions],["Adversidades",state.failures],["Parceiros perdidos",state.lost.length],["Armazenamento",state.storage.length],["Liga",state.champion?"Campeão":state.league+"/4"]].map(([l,v])=>'<div class="stat-row"><span>'+l+'</span><b>'+v+'</b></div>').join("");
+ $("career-stats").innerHTML=[["Vitórias",state.wins],["Derrotas",state.losses],["Capturas",state.captures],["Evoluções",state.evolutions],["Adversidades",state.failures],["Parceiros perdidos",state.lost.length],["Armazenamento",state.storage.length],["Títulos regionais",state.titles.length],["Liga",state.champion?"Campeão":state.league+"/4"],["Objetivo",goalLabel()]].map(([l,v])=>'<div class="stat-row"><span>'+l+'</span><b>'+v+'</b></div>').join("");
  $("history").innerHTML=state.history.slice(0,12).map(h=>'<div class="history-entry '+h.kind+'"><span>DIA '+h.day+'</span>'+esc(h.text)+'</div>').join("");
  $("storage-btn").textContent="Armazenamento ("+state.storage.length+")";
  $("potion-btn").disabled=locked||!result||state.potions<=0||!state.team.some(p=>p.hp<100);$("shop-btn").disabled=locked||!result;$("storage-btn").disabled=locked||!result;$("retire-btn").disabled=locked;
 }
 function renderEvent(){
  const e=current;if(!e)return;
- const p=e.mon,lead=state.team[0];const versus=["gym","rival","stake","league","meet"].includes(e.id);
+ const p=e.battleEnemy||e.mon,lead=state.team[0];const versus=!!e.battleEnemy;
  $("event-scene").innerHTML='<img class="scene-bg" src="'+scenes[e.scene]+'" alt="" onerror="this.remove()">'+(p?(versus&&lead?img(lead,"scene-art opponent")+'<span class="scene-vs">VS</span>':'')+img(p,"scene-art"):'<span class="scene-symbol">'+sceneSymbol[e.scene]+'</span>')+'<div class="scene-label"><span>'+esc(e.tag||"Jornada")+'</span><strong>'+esc(p?cap(p.name):e.title)+'</strong></div>'+(p&&["wild","legend"].includes(e.id)?'<span class="scene-hp">Nv. '+p.level+' · HP '+p.hp+'%</span>':"");
- $("event-tag").textContent=(e.tag||"Acontecimento")+" · "+(state.steps+1)+"ª decisão";
+ $("event-tag").textContent=(e.tag||"Acontecimento")+" · "+careerEra();renderBattleControls(e);
  $("event-title").textContent=e.title;$("event-description").textContent=e.description;
  $("event-choices").hidden=false;
- $("event-choices").innerHTML=e.choices.map((c,i)=>'<button class="choice" data-choice="'+i+'" '+(result?"disabled":"")+'><span class="choice-index">'+(i+1)+'</span><span class="choice-text"><strong>'+esc(c.label)+'</strong><small>'+esc(c.detail)+'</small></span><span class="odds"><span class="odds-pair"><span class="odds-tile odds-win'+(c.chance===0?' impossible':'')+'"><small>Sorte</small><strong>'+c.chance+'%</strong></span><span class="odds-tile odds-loss'+(c.chance===100?' impossible':'')+'"><small>Azar</small><strong>'+(100-c.chance)+'%</strong></span></span><span class="odds-bar" aria-hidden="true"><i style="width:'+c.chance+'%"></i></span><span class="odds-status" aria-hidden="true"></span></span></button>').join("");
+ $("event-choices").innerHTML=e.choices.map((c,i)=>'<button class="choice" data-choice="'+i+'" '+(result||e.committed||c.battle&&!state.team[0]?.hp?"disabled":"")+'><span class="choice-index">'+(i+1)+'</span><span class="choice-text"><strong>'+esc(c.label)+'</strong><small>'+esc(c.detail)+'</small></span><span class="odds"><span class="odds-pair"><span class="odds-tile odds-win'+(c.chance===0?' impossible':'')+'"><small>Sorte</small><strong>'+c.chance+'%</strong></span><span class="odds-tile odds-loss'+(c.chance===100?' impossible':'')+'"><small>Azar</small><strong>'+(100-c.chance)+'%</strong></span></span><span class="odds-bar" aria-hidden="true"><i style="width:'+c.chance+'%"></i></span><span class="odds-status" aria-hidden="true"></span></span></button>').join("");
  $("event-choices").querySelectorAll("button").forEach(b=>b.onclick=()=>resolveChoice(+b.dataset.choice));
  $("event-outcome").innerHTML="";if(result)renderResult();
 }
@@ -336,25 +494,26 @@ function openAnimation(html){$("animation-content").innerHTML=html;const d=$("an
 function closeAnimation(){const d=$("animation-dialog");if(d.open)d.close()}
 const reduced=()=>window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 async function animateLuck(c,roll,success){
- // A escolha é resolvida uma única vez por resolveChoice. Este ritual é apenas visual.
+ // Sorteio já resolvido por resolveChoice: a roleta só mostra seu resultado.
  const selected=$("event-choices").querySelector(".choice.selected");
  if(!selected)return;
  const odds=selected.querySelector(".odds");
  const status=selected.querySelector(".odds-status");
  const target=success?"win":"loss";
  selected.classList.add("rolling");
- status.textContent="Decidindo seu destino…";
+ status.textContent="Sorteando…";
  function illuminate(side){odds.dataset.luck=side}
  if(c.chance===0||c.chance===100){
-  // Um resultado impossível nunca é apresentado como se pudesse acontecer.
   illuminate(target);
-  await sleep(450);
+  await sleep(100);
  }else{
-  // Transições suaves, com intervalos cada vez mais longos: cerca de 5,8 segundos.
-  const waits=[320,350,390,440,490,550,620,730,850,1060];
-  let side="win";
+  // A indicação discreta alterna em ambos os modos. A preferência do
+  // sistema continua desativando movimentos e transições CSS.
+  const waits=state.mode==="normal"?[145,190,245]:[205,255,330];
+  let side=target==="win"?"loss":"win";
   for(const ms of waits){
    illuminate(side);
+   status.textContent=side==="win"?"Sorte…":"Azar…";
    await sleep(ms);
    side=side==="win"?"loss":"win";
   }
@@ -363,7 +522,7 @@ async function animateLuck(c,roll,success){
  selected.classList.remove("rolling");
  selected.classList.add(success?"resolved-win":"resolved-loss");
  status.textContent=(success?"✓ Deu certo":"× Deu errado")+" · "+roll+"/100";
- await sleep(950);
+ await sleep(c.chance===0||c.chance===100?110:190);
 }
 async function animateCapture(p,success){
  openAnimation('<div class="eyebrow" style="justify-content:center">TENTATIVA DE CAPTURA</div><h2>'+esc(cap(p.name))+'</h2><div class="capture-stage throw" id="capture-stage">'+img(p)+'<div class="capture-orb"></div></div><p id="capture-caption">A bola atravessa a arena...</p>');
@@ -373,19 +532,33 @@ async function animateCapture(p,success){
 }
 async function animateEvolution(before,after){openAnimation('<div class="eyebrow" style="justify-content:center">EVOLUÇÃO</div><h2>'+esc(cap(before.name))+' está evoluindo!</h2><div class="evolution-stage">'+img(before,"from")+img(after,"to")+'</div><p>'+esc(cap(before.name))+' → '+esc(cap(after.name))+'</p>');await sleep(reduced()?20:1750);closeAnimation()}
 async function animateBadge(city){openAnimation('<div class="eyebrow" style="justify-content:center">CONQUISTA REGIONAL</div><h2>'+esc(city)+'</h2><div class="badge-stage"><span class="badge-symbol">✦</span></div><p class="positive">'+(state.region==="Alola"?"PROVAÇÃO CONCLUÍDA":"INSÍGNIA CONQUISTADA")+'</p>');await sleep(reduced()?20:1600);closeAnimation()}
-function xpNeed(p){return 36+Math.floor(p.level*.65)}
+function xpNeed(p){return Math.round(62+2.6*p.level+.065*p.level*p.level)}
 async function evolvePokemon(p,trigger="level-up"){
+ // A failed metadata lookup must not permanently discard evolution conditions.
+ if(trigger==="level-up"&&p.level>=12&&p.evolutionKnown!==true&&!apiOffline&&(p.evolutionRetryAt??-1)<=state.steps){
+  p.evolutionRetryAt=state.steps+8;
+  try{
+   let url=p.evolutionUrl;
+   if(!url){const species=await api(base+"pokemon-species/"+p.id,2500);url=species.evolution_chain?.url}
+   if(url){const chain=await loadEvolutionChain(url);p.evolutions=evolutionOptions(chain.chain,p.id);p.evolutionKnown=true;p.evolutionUrl=url}
+  }catch{}
+ }
  let options=(p.evolutions||[]).filter(e=>e.trigger===trigger&&!e.special&&(!e.level||p.level>=e.level)&&(!e.happiness||p.bond>=Math.round(e.happiness/255*100))&&(!e.held));
  if(trigger==="level-up")options=options.filter(e=>e.level>0||e.happiness>0);
  if(!options.length)return null;
- const e=options[0],before={...p},data=await meta(e.id,e.name);Object.assign(p,data);state.evolutions++;history(cap(before.name)+" evoluiu para "+cap(p.name)+"!","good");return [before,{...p}]
+ const e=options[0],before={...p},data=await meta(e.id,e.name);Object.assign(p,data,{evolutionKnown:data.evolutionKnown===true,evolutionUrl:data.evolutionUrl||null});p.evolutionRetryAt=0;state.evolutions++;history(cap(before.name)+" evoluiu para "+cap(p.name)+"!","good");return [before,{...p}]
 }
 async function trainAll(xp,effects,evoList){
- if(!xp)return;
- const mult=state.mode==="normal"?1.18:1;
- for(const p of state.team){
-  if(p.level>=100||p.hp<=0)continue;const previous=p.level;p.xp+=Math.round(xp*mult*(p===state.team[0]?1:.8));
-  while(p.xp>=xpNeed(p)&&p.level<100){p.xp-=xpNeed(p);p.level++;const evolved=await evolvePokemon(p);if(evolved)evoList.push(evolved)}
+ const c=current?.choices?.[current.committed?.index],battle=!!c?.battle,isNormal=state.mode==="normal";
+ const reward=Math.max(24,xp),mult=isNormal?1.07:.94,top=maxLevel();
+ for(const [i,p] of state.team.entries()){
+  if(p.level>=100)continue;
+  const previous=p.level,share=i===0?1:(battle ? .48 : .82),catchup=clamp(1+(top-p.level)*.035,1,1.40);
+  p.xp=(p.xp||0)+Math.round(reward*mult*share*catchup);
+  // All active partners learn; even the defeated fighter earns experience.
+  let checks=0;
+  while(p.xp>=xpNeed(p)&&p.level<100&&checks++<4){p.xp-=xpNeed(p);p.level++;const evolved=await evolvePokemon(p);if(evolved)evoList.push(evolved)}
+  if(p.level===previous&&p.evolutions?.length){const evolved=await evolvePokemon(p);if(evolved)evoList.push(evolved)}
   if(p.level>previous){effects.push(cap(p.name)+" +"+(p.level-previous)+" nível(is)");history(cap(p.name)+" alcançou o nível "+p.level,"good")}
  }
 }
@@ -397,16 +570,23 @@ async function applyEffects(f,effects,evoList){
  for(const [k,label] of Object.entries(fields)){if(!f[k])continue;const key=k==="rep"?"reputation":k;const old=state[key];state[key]=clamp(old+f[k],0,["reputation","skill"].includes(key)?100:999999);addEffect(effects,label,old,state[key])}
  if(f.win){state.wins+=f.win;effects.push("+"+f.win+" vitória")}
  if(f.loss){state.losses+=f.loss;effects.push("+"+f.loss+" derrota")}
- if(f.damage||f.heal){state.team.forEach(p=>p.hp=clamp(p.hp+(f.heal||0)-(f.damage||0),0,100));effects.push(f.heal?"+"+f.heal+"% recuperação":"-"+f.damage+"% HP da equipe")}
+ if(f.heal){state.team.forEach(p=>p.hp=clamp(p.hp+f.heal,0,100));effects.push("+"+f.heal+"% recuperação")}if(f.damage){const targets=current?.choices?.[current.committed?.index]?.battle?state.team.slice(0,1):state.team;targets.forEach(p=>p.hp=clamp(p.hp-f.damage,0,100));effects.push("-"+f.damage+"% HP "+(targets.length===1?"do parceiro":"da equipe"))}
  if(f.bond){state.team.forEach(p=>p.bond=clamp(p.bond+f.bond,0,100));effects.push((f.bond>0?"+":"")+f.bond+" vínculo")}
- if(f.study){state.gymStudy=clamp(state.gymStudy+f.study,0,22);effects.push("Preparação +"+f.study)}
+ if(f.study){const before=state.gymStudy;state.gymStudy=clamp(state.gymStudy+f.study,0,20);if(state.gymStudy>before)effects.push("Preparação +"+(state.gymStudy-before))}
  if(f.capture){const p=addMon(current.mon);state.captures++;effects.push(cap(p.name)+(state.team.includes(p)?" entrou na equipe":" foi para o armazenamento"))}
  if(f.wildEscape){state.escapes++;effects.push("Encontro encerrado")}
- if(f.weaken||f.retryWild){const p={...current.mon,hp:f.weaken?Math.max(10,current.mon.hp-38):current.mon.hp};pending={type:"wild",mon:p,rare:current.rare};if(f.weaken)effects.push("HP selvagem: "+p.hp+"%")}
+ if(f.weaken||f.retryWild){const p={...current.mon,attempts:(current.mon.attempts||0)+(f.attempt||0),hp:f.weaken?Math.max(10,current.mon.hp-42):current.mon.hp};pending={type:"wild",mon:p,rare:current.rare};if(f.weaken)effects.push("HP selvagem: "+p.hp+"%")}
+ if(f.reveal){pending={type:"wild",mon:current.hiddenMon,rare:current.rare};effects.push("Encontro revelado")}
+ if(f.health){state.health=clamp(state.health+f.health,0,100);effects.push("Saúde: "+state.health+"%")}if(f.confidence){const before=state.confidence;state.confidence=clamp(before+f.confidence,0,100);addEffect(effects,"confiança",before,state.confidence)}
+ if(f.relief)state.crisis=0;
+ if(f.travel){state.region=f.travel;if(!state.regions.includes(f.travel))state.regions.push(f.travel);state.badges=0;state.league=0;state.champion=false;state.gymStudy=0;state.rivals.forEach(r=>r.badges=0);state.seen=[];state.recent=[];state.journey=newJourney(state.steps);}
  if(f.rareNext){pending={type:"rare"};effects.push("Novo local desbloqueado")}
  if(f.tradeNext){pending={type:"trade"};effects.push("Proposta de troca desbloqueada")}
  if(f.rivalNext)pending={type:"rival"};
  if(f.enemy)state.flags.enemy=true;
+ if(f.mentor){state.flags.mentor=true;recordNews("Um mentor acompanha o crescimento de "+state.name+".")}
+ if(f.ally){state.flags.ally=true;recordNews("Uma aliança entre treinadores foi anunciada.")}
+ if(f.departure){const p=state.team.find(x=>x.bond<30);if(p){takeMon(p.uid);state.lost.push(p);effects.push(cap(p.name)+" decidiu deixar a equipe.")}}
  const r=state.rivals[f.rival??current.rival??0];
  if(f.rival!==undefined){if(f.win)r.losses+=f.win;if(f.loss)r.wins+=f.loss}
  if(f.relation)r.relation=clamp(r.relation+f.relation,-100,100);
@@ -416,64 +596,67 @@ async function applyEffects(f,effects,evoList){
  if(f.steal){const p=takeMon(current.stakeUid);if(p){state.flags.stolen=p;state.flags.enemy=true;state.lost.push(p);effects.push(cap(p.name)+" foi levado; missão de resgate aberta")}}
  if(f.recover&&state.flags.stolen){const p=state.flags.stolen;addMon(p);state.lost=state.lost.filter(x=>x.uid!==p.uid);delete state.flags.stolen;effects.push(cap(p.name)+" voltou à sua equipe")}
  if(f.badge){state.badges=Math.min(regionData[state.region].gyms.length,state.badges+1);state.gymStudy=0;effects.push("+"+1+" conquista regional")}
- if(f.league){state.league++;state.gymStudy=0;if(state.league>=4){state.champion=true;history("Você conquistou a Liga regional!","good");effects.push("CAMPEÃO REGIONAL")}else effects.push("Avançou na Liga")}
- if(f.leagueReset){state.league=0;state.gymStudy=0;effects.push("Eliminado da tentativa atual")}
+ if(f.league){state.league++;state.gymStudy=0;if(state.league>=4){state.champion=true;if(!state.titles.includes(state.region))state.titles.push(state.region);history("Você conquistou a Liga regional!","good");effects.push("CAMPEÃO REGIONAL")}else effects.push("Avançou na Liga")}
+ if(f.leagueReset){effects.push("Repescagem: etapa preservada")}
  if(f.trophy)state.championships+=f.trophy;
  if(f.retire)state.flags.retire=true;
- await trainAll((f.xp||0)+7,effects,evoList);
+ await trainAll(f.xp||0,effects,evoList);
 }
 async function advanceRivals(){
- if(state.steps%4!==0)return;
+ if(state.steps%5!==0)return;
+ const capLevel=Math.min(95,maxLevel()+(state.difficulty==="hard"?4:2));
  for(const r of state.rivals){
-  if(Math.random()<.65){r.wins++;for(const p of r.team){p.level=Math.min(100,p.level+rand(1,3));const e=p.evolutions?.find(x=>x.trigger==="level-up"&&x.level&&x.level<=p.level&&!x.special);if(e){const before=p.uid;Object.assign(p,await meta(e.id,e.name),{uid:before})}}}else r.losses++;
-  if(state.steps%10===0&&Math.random()<.65)r.badges=Math.min(regionData[state.region].gyms.length,r.badges+1);
-  if(r.team.length<6&&state.steps%12===0&&Math.random()<.65){const pool=await regionalPool(state.region);const x=pick(pool.filter(p=>!allRare.has(p.id)));if(x)r.team.push(makeMon(await meta(x.id,x.name),Math.max(5,r.team[0]?.level-3||5)))}
+  if(Math.random()<.59){r.wins++;for(const p of r.team){if(p.level<capLevel)p.level=Math.min(capLevel,p.level+rand(1,2));const e=p.evolutions?.find(x=>x.trigger==="level-up"&&x.level&&x.level<=p.level&&!x.special);if(e&&metaCache.has(e.id)){const before=p.uid;Object.assign(p,metaCache.get(e.id),{uid:before})}}}else r.losses++;
+  if(state.steps%15===0&&r.badges<Math.min(regionData[state.region].gyms.length,state.badges+1)&&Math.random()<.65){r.badges++;recordNews(r.name+" conquistou uma nova conquista regional.");}
+  // Use already loaded species to keep background progress fast, never wait on three remote requests.
+  if(r.team.length<Math.min(6,2+Math.floor(state.badges/2))&&state.steps%15===0&&Math.random()<.55){const cached=[...metaCache.values()].filter(x=>!x.legendary&&!x.mythical&&!r.team.some(y=>y.id===x.id));if(cached.length)r.team.push(makeMon(pick(cached),Math.max(5,Math.min(capLevel,(r.team[0]?.level||5)-2))))}
  }
 }
 async function resolveChoice(index){
- if(locked||result||!current||!state)return;const c=current.choices[index];if(!c)return;
+ if(locked||result||!current||!state)return;const c=current.choices[index];if(!c||c.battle&&!state.team[0]?.hp)return;
  for(const [key,n] of Object.entries(c.cost||{}))if(state[key]<n){toast("Suprimentos insuficientes.");return}
  locked=true;$("event-choices").querySelectorAll("button").forEach((b,i)=>{b.disabled=true;b.classList.toggle("selected",i===index)});renderSidebars();
- const roll=rand(1,100),success=roll<=c.chance,effects=[],evolutions=[];
+ if(current.committed&&current.committed.index!==index){locked=false;return}if(!current.committed){current.committed={index,roll:rand(1,100)};save()}const roll=current.committed.roll,success=roll<=c.chance,effects=[],evolutions=[],checkpoint=JSON.stringify({state,current,pending});
  try{
   for(const [key,n] of Object.entries(c.cost||{})){state[key]-=n;effects.push("-"+n+" "+({balls:"Poké Bola",great:"Great Ball",ultra:"Ultra Ball"}[key]||key))}
   await animateLuck(c,roll,success);if(c.kind==="capture")await animateCapture(current.mon,success);
   await applyEffects(success?c.good:c.bad,effects,evolutions);
-  state.steps++;if(success)state.successes++;else state.failures++;
+  state.steps++;if(success)state.successes++;else state.failures++;updateCareer(c,success,effects);updateJourney(c,success,effects);
   const message=success?c.goodText:c.badText;history(message,success?"good":"bad");
   if(success&&c.kind==="badge")await animateBadge(regionData[state.region].gyms[state.badges-1]);
   for(const [before,after] of evolutions)await animateEvolution(before,after);
   // Progressão dos rivais em segundo plano, aguardada para salvar dados completos.
   await advanceRivals();
   result={success,roll,chance:c.chance,message,effects,index};save();renderResult();
- }catch(error){console.error(error);result={success:false,roll,chance:c.chance,message:"O jogo encontrou uma falha ao concluir a ação. Sua jornada pode continuar.",effects,index};save();renderResult()}
+ }catch(error){console.error(error);({state,current,pending}=JSON.parse(checkpoint));locked=false;result=null;renderEvent();save();$("event-outcome").innerHTML='<p>Não foi possível concluir. Seu sorteio está preservado.</p><button id="retry-choice" class="btn secondary">Tentar novamente</button>';$("retry-choice").onclick=()=>resolveChoice(index)}
  finally{locked=false;renderSidebars();closeAnimation()}
 }
 function renderResult(){
+ $("battle-controls").hidden=true;
  if(!result)return;const r=result;
  const choiceLabel=current?.choices?.[r.index]?.label||"Sua decisão";
  $("event-choices").hidden=true;
- $("event-outcome").innerHTML='<div class="result '+(r.success?"good":"bad")+'"><div class="result-heading"><span class="result-symbol" aria-hidden="true">'+(r.success?"✓":"×")+'</span><div><div class="result-choice">'+esc(choiceLabel)+'</div><h3>'+(r.success?"Deu certo!":"Deu errado!")+'</h3></div></div><p>'+esc(r.message)+'</p><div class="result-effects"><span class="effect-chip">Sorteio '+r.roll+'/100 • chance '+r.chance+'%</span>'+r.effects.map(x=>'<span class="effect-chip">'+esc(x)+'</span>').join("")+'</div><button class="btn primary" id="continue-career">'+(state.flags.retire||state.steps>=state.limit?"Ver legado →":"Continuar jornada →")+'</button></div>';
+ $("event-outcome").innerHTML='<div class="result '+(r.success?"good":"bad")+'"><div class="result-heading"><span class="result-symbol" aria-hidden="true">'+(r.success?"✓":"×")+'</span><div><div class="result-choice">'+esc(choiceLabel)+'</div><h3>'+(r.success?"Deu certo!":"Deu errado!")+'</h3></div></div><p>'+esc(r.message)+'</p><div class="result-effects"><span class="effect-chip">Sorteio '+r.roll+'/100 • chance '+r.chance+'%</span>'+r.effects.map(x=>'<span class="effect-chip">'+esc(x)+'</span>').join("")+'</div><button class="btn primary" id="continue-career">'+(state.flags.retire||state.flags.endReason?"Ver legado →":"Continuar jornada →")+'</button></div>';
  $("continue-career").onclick=continueCareer;$("event-choices").querySelectorAll("button").forEach((b,i)=>{b.disabled=true;b.classList.toggle("selected",i===r.index)});
 }
 function continueCareer(){
  if(locked||!result)return;
- if(state.flags.retire){endCareer("Você decidiu encerrar sua trajetória.");return}
+ if(state.flags.retire){endCareer(current?.id==="epilogue"&&goalReached(state)?"Objetivo alcançado. Você concluiu a jornada.":"Você decidiu encerrar sua trajetória.");return}
  if(!state.team.length&&!state.storage.length&&!state.flags.stolen){endCareer("A carreira terminou sem parceiros disponíveis.");return}
- if(state.steps>=state.limit){endCareer("O ciclo de carreira terminou.");return}
- state.day+=state.mode==="normal"?rand(4,8):rand(2,4);state.age=10+Math.floor((state.day-1)/365);
+ if(state.flags.endReason){endCareer(state.flags.endReason);return}
+ state.day+=state.mode==="normal"?rand(5,11):rand(3,7);state.age=10+Math.floor((state.day-1)/365);
  // Recuperação leve de viagem, sem anular derrotas importantes.
- state.team.forEach(p=>{if(p.hp>0)p.hp=Math.min(100,p.hp+3)});
- result=null;current=null;generateEvent();
+ state.team.forEach(p=>{if(p.hp>0)p.hp=Math.min(100,p.hp+6)});
+ result=null;current=null;save();generateEvent();
 }
-function scoreCareer(){const total=regionData[state.region].gyms.length;let score=state.badges/total*35+(state.champion?22:state.league*4)+Math.min(13,state.captures*2)+Math.min(10,state.evolutions*2.5)+Math.min(10,state.wins*1.2)+state.reputation*.1-Math.min(22,state.losses*1.5)-state.lost.length*4;if(!state.team.length)score-=15;return clamp(Math.round(score),0,100)}
-function endCareer(reason){state.ended=true;state.endReason=reason;state.finalScore=scoreCareer();pending=null;closeAnimation();closeModal();renderFinal();showScreen("final");save()}
+function scoreCareer(){const total=regionData[state.region].gyms.length;let score=(goalReached(state)?7:0)+Math.min(25,state.titles.length*12)+state.badges/total*35+(state.champion?22:state.league*4)+Math.min(13,state.captures*2)+Math.min(10,state.evolutions*2.5)+Math.min(10,state.wins*1.2)+state.reputation*.1-Math.min(22,state.losses*1.5)-state.lost.length*4;if(!state.team.length)score-=15;return clamp(Math.round(score),0,100)}
+function endCareer(reason){state.ended=true;state.endReason=reason;state.finalScore=scoreCareer();archiveCareer();pending=null;closeAnimation();closeModal();renderFinal();showScreen("final");save();window.ORBE_RANKING?.finished(state,true)}
 function rank(score){if(score>=90)return["S","Lenda Pokémon"];if(score>=76)return["A","Treinador de elite"];if(score>=60)return["B","Grande treinador"];if(score>=40)return["C","Treinador promissor"];if(score>=20)return["D","Jornada irregular"];return["F","Potencial não realizado"]}
 function renderFinal(){
  const score=state.finalScore??scoreCareer(),[grade,title]=rank(score);
  const stats=[["Vitórias",state.wins],["Derrotas",state.losses],["Conquistas regionais",state.badges+"/"+regionData[state.region].gyms.length],["Capturas",state.captures],["Evoluções",state.evolutions],["Fracassos em escolhas",state.failures],["Parceiros perdidos",state.lost.length],["Torneios",state.championships]];
- const narrative=state.champion?"Você conquistou a Liga de "+state.region+".":state.badges===0?"A jornada terminou sem conquistas regionais.":state.badges<regionData[state.region].gyms.length?"Você avançou pela região, mas não completou todos os desafios.":"Você completou os desafios regionais, mas não venceu a Liga.";
- $("final-card").innerHTML='<article class="legado-card"><header class="final-head"><div><div class="eyebrow">ORBE • REGISTRO DE CARREIRA</div><h2>'+esc(state.name)+'</h2><p>'+esc(title)+' · '+esc(state.region)+' · '+state.age+' anos · '+state.day+' dias</p></div><div class="grade"><strong>'+grade+'</strong><small>'+score+'/100</small></div></header><div class="final-body"><p class="final-summary">'+esc(narrative)+' '+esc(state.endReason||"")+'</p><div class="final-stats">'+stats.map(([l,v])=>'<div class="final-stat"><strong>'+v+'</strong><span>'+l+'</span></div>').join("")+'</div><h3>Equipe final ('+state.team.length+'/6)</h3><div class="final-team">'+Array.from({length:6},(_,i)=>{const p=state.team[i];return p?'<div class="final-creature">'+img(p)+'<strong>'+esc(cap(p.name))+'</strong><span>Nv. '+p.level+'</span></div>':'<div class="final-creature"><span>Vazio</span></div>'}).join("")+'</div><h3>Confrontos e rivais</h3><div class="final-moments">'+state.rivals.map(r=>'<div>'+esc(r.name)+' · '+r.wins+'V / '+r.losses+'D · '+r.badges+' conquistas regionais</div>').join("")+'</div><h3>Capítulos finais</h3><div class="final-moments">'+state.history.slice(0,5).map(h=>'<div>Dia '+h.day+' · '+esc(h.text)+'</div>').join("")+'</div><p class="final-note">Avaliação: progresso regional, Liga, vitórias, reputação, capturas e evoluções, com desconto por derrotas e parceiros perdidos.</p></div></article>'
+ const narrative=state.titles.length?"Você conquistou títulos em "+state.titles.join(", ")+".":state.badges===0?"A jornada terminou sem conquistas regionais.":state.badges<regionData[state.region].gyms.length?"Você avançou pela região, mas não completou todos os desafios.":"Você completou os desafios regionais, mas não venceu a Liga.";
+ $("final-card").innerHTML='<article class="legado-card"><header class="final-head"><div><div class="eyebrow">ORBE • REGISTRO DE CARREIRA</div><h2>'+esc(state.name)+'</h2><p>'+esc(title)+' · '+esc(state.region)+' · '+state.age+' anos · '+state.day+' dias</p></div><div class="grade"><strong>'+grade+'</strong><small>'+score+'/100</small></div></header><div class="final-body"><p class="final-summary">'+esc(narrative)+' '+esc(state.endReason||"")+'</p><div class="final-stats">'+stats.map(([l,v])=>'<div class="final-stat"><strong>'+v+'</strong><span>'+l+'</span></div>').join("")+'</div><h3>Equipe final ('+state.team.length+'/6)</h3><div class="final-team">'+Array.from({length:6},(_,i)=>{const p=state.team[i];return p?'<div class="final-creature">'+img(p)+'<strong>'+esc(cap(p.name))+'</strong><span>Nv. '+p.level+'</span></div>':'<div class="final-creature"><span>Vazio</span></div>'}).join("")+'</div><h3>Confrontos e rivais</h3><div class="final-moments">'+state.rivals.map(r=>'<div>'+esc(r.name)+' · '+r.wins+'V / '+r.losses+'D · '+r.badges+' conquistas regionais</div>').join("")+'</div><h3>Objetivo e conquistas</h3><div class="final-moments">'+esc(biography(state))+'</div><h3>Capítulos finais</h3><div class="final-moments">'+state.history.slice(0,5).map(h=>'<div>Dia '+h.day+' · '+esc(h.text)+'</div>').join("")+'</div><p class="final-note">Avaliação: progresso regional, Liga, vitórias, reputação, capturas e evoluções, com desconto por derrotas e parceiros perdidos.</p></div></article>'
 }
 /* Gerenciamento entre acontecimentos: evita que uma mudança invalide as chances já exibidas. */
 function openModal(title,html){$("modal-title").textContent=title;$("modal-content").innerHTML=html;const d=$("modal");if(!d.open)d.showModal()}
@@ -502,7 +685,7 @@ function showStorage(){
  bind("stone-btn",async i=>{if(locked||!state.stone)return;locked=true;const p=state.team[i];closeModal();try{const e=await evolvePokemon(p,"use-item");if(e){state.stone--;await animateEvolution(...e);toast(cap(p.name)+" evoluiu!")}else toast("Condições de evolução não disponíveis.")}finally{locked=false;save();renderSidebars();showStorage()}})
 }
 function retirePrompt(){if(locked||!state||state.ended)return;openModal("Encerrar a carreira?",'<p class="modal-copy">Seu registro final será calculado agora. Você poderá começar outra jornada depois, mas não voltar a esta carreira após encerrá-la.</p><div class="modal-controls"><button class="btn secondary" id="cancel-retire">Continuar jogando</button><button class="btn primary" id="confirm-retire">Ver meu legado</button></div>');$("cancel-retire").onclick=closeModal;$("confirm-retire").onclick=()=>endCareer("Você decidiu encerrar a carreira.")}
-function about(){openModal("Como jogar",'<p class="modal-copy">Comece aos 10 anos, escolha uma das nove regiões e sorteie três parceiros. Em cada evento, a barra verde indica a chance exata de sucesso; a parte vermelha, o risco de fracasso. A roleta decide o resultado uma única vez. Vitórias e derrotas afetam recursos, saúde e reputação.<br><br>Enfraqueça Pokémon antes de lançar bolas, desenvolva sua equipe, conquiste os desafios regionais e tente chegar à Liga. Entre decisões, use a loja, as poções e o armazenamento. Você pode encerrar sua carreira quando quiser; o jogo também termina no limite do modo escolhido. Seu progresso fica salvo neste navegador.<br><br>O ORBE é um simulador independente e usa uma adaptação própria de regras, não uma reprodução de batalhas oficiais.</p>')}
+function about(){openModal("Como jogar",'<p class="modal-copy">Comece aos 10 anos, escolha uma das nove regiões e sorteie três parceiros. Em cada evento, a barra verde indica a chance exata de sucesso; a parte vermelha, o risco de fracasso. A roleta decide o resultado uma única vez. Vitórias e derrotas afetam recursos, saúde e reputação.<br><br>Enfraqueça Pokémon antes de lançar bolas, desenvolva sua equipe, conquiste os desafios regionais e tente chegar à Liga. Entre decisões, use a loja, as poções e o armazenamento. Você pode encerrar sua carreira quando quiser; lesões, falta de recursos e perda de parceiros podem encerrar a trajetória. A jornada avança em capítulos: preparação, conquistas regionais, Liga e conclusão do objetivo. Derrotas custam recursos, mas dão experiência e permitem revanches. Seu progresso fica salvo neste navegador.<br><br>O ORBE é um simulador independente e usa uma adaptação própria de regras, não uma reprodução de batalhas oficiais.</p>')}
 function navigate(id){if(locked)return;if(id==="home"){if(screen==="game")save();showScreen("home");updateResume()}else showScreen(id)}
 $("brand").onclick=e=>{e.preventDefault();navigate("home")};
 document.querySelectorAll("[data-screen]").forEach(b=>b.onclick=()=>navigate(b.dataset.screen));
@@ -511,4 +694,87 @@ $("resume-btn").onclick=readResume;$("home-resume").onclick=readResume;$("final-
 $("about-btn").onclick=about;$("trainer-form").onsubmit=drawStarters;$("begin-career").onclick=startCareer;
 $("close-modal").onclick=closeModal;$("retire-btn").onclick=retirePrompt;$("shop-btn").onclick=showShop;$("potion-btn").onclick=showPotions;$("storage-btn").onclick=showStorage;
 $("print-card").onclick=()=>window.print();$("animation-dialog").addEventListener("cancel",e=>e.preventDefault());
+/* Regras da nova carreira. As probabilidades são exibidas antes da decisão. */
+function careerEra(){if(state.age>=30)return "Veterano";if(state.champion||state.titles.length)return "Auge";if(state.badges>=4||state.wins>=15)return "Consolidação";if(state.badges||state.wins>=4)return "Ascensão";return "Origem"}
+function recordNews(text){state.news.unshift({day:state.day,text});state.news=state.news.slice(0,80)}
+function prepareBattle(e){
+ if(!e||e.committed)return;
+ const has=e.choices.some(c=>c.good.win||c.bad.loss||c.kind==="weaken");
+ if(!has)return;
+ if(!e.battleEnemy){
+  if(e.mon&&!["recover","enemyAttack"].includes(e.id))e.battleEnemy=e.mon;
+  else {const r=state.rivals[(state.steps+1)%state.rivals.length];const p=r?.team[0];e.battleEnemy=p?{...p,level:Math.min(p.level,maxLevel()+2),hp:100}:{name:"Adversário local",level:Math.min(100,maxLevel()+1),types:["normal"],bst:330,bond:50,hp:100};}
+ }
+ for(const c of e.choices){
+  if(!(c.good.win||c.bad.loss||c.kind==="weaken"))continue;
+  if(!c.battle){const label=c.label.toLowerCase();c.battle={activeOnly:true,modifier:label.includes("defensiva")||label.includes("amistos")?7:label.includes("agressiva")?-9:e.id==="stake"&&c.kind==="stakes"?-8:0};}
+  c.chance=individualChance(state.team[0],e.battleEnemy,c.battle.modifier+(["gym","league"].includes(e.id)?Math.min(20,state.gymStudy):0),c.kind==="weaken");
+ }
+}
+function individualChance(p,enemy,modifier=0,weaken=false){
+ if(!p||p.hp<=0)return 0;
+ const typeEdge=(a,b)=>a.some(x=>b.some(y=>strongAgainst[x]?.includes(y)))?11:0;
+ const type=typeEdge(p.types,enemy.types)-typeEdge(enemy.types,p.types);
+ const diff=(p.level-enemy.level)*1.18+((p.bst||330)-(enemy.bst||330))*.032;
+ const morale=clamp((state.confidence-50)*.085,-4,4)+clamp((p.bond-50)*.08,-4,4)+clamp((state.skill-20)*.11,-2,7);
+ const energy=clamp((p.hp-100)*.13,-12,0)+clamp((state.health-100)*.055,-6,0);
+ const chance=54+diff+type+morale+energy+modifier+difficulty()+(weaken?13:0);
+ // The weakest fighters can still lose badly. Preparation changes the odds, never the rolled outcome.
+ return clamp(Math.round(chance),5,88);
+}
+function renderBattleControls(e){
+ const root=$("battle-controls");if(!root)return;
+ if(!e.battleEnemy||result){root.innerHTML="";root.hidden=true;return}
+ root.hidden=false;const enemy=e.battleEnemy;
+ root.innerHTML='<div class="battle-caption"><strong>Escolha quem vai lutar</strong><span>Oponente: '+esc(cap(enemy.name))+' · Nv. '+enemy.level+' · '+esc(enemy.types.map(x=>typeNames[x]||x).join(" / "))+'</span></div><div class="fighter-grid">'+state.team.map((p,i)=>'<button class="fighter '+(i===0?"chosen":"")+'" data-fighter="'+i+'" '+(p.hp<=0||e.committed?"disabled":"")+'>'+img(p)+'<span><strong>'+esc(cap(p.name))+'</strong><small>Nv. '+p.level+' · HP '+p.hp+'%</small></span></button>').join("")+'</div>'+(e.stakeUid?'<p class="battle-note">Aposta ou alvo: '+esc(cap(state.team.find(p=>p.uid===e.stakeUid)?.name||"parceiro indicado"))+'. Trocar o combatente não altera esse parceiro.</p>':'')+'<p class="battle-note">Nível, força, tipos, HP, confiança, vínculo e técnica alteram a chance. O combatente ganha mais XP; a equipe também aprende com o confronto.</p>';
+ root.querySelectorAll("[data-fighter]").forEach(b=>b.onclick=()=>{if(locked||result||e.committed)return;const i=Number(b.dataset.fighter);if(!state.team[i]?.hp)return;state.team.unshift(state.team.splice(i,1)[0]);prepareBattle(e);renderEvent();renderSidebars();save()});
+}
+async function surpriseEvent(rare=false){
+ const encounter=await wildEvent(null,rare);
+ return event("surprise","Algo se move perto de você","Você percebe uma presença desconhecida. Pode ser um parceiro comum ou uma descoberta rara.","mystery",[
+ safe("Investigar a presença","Você se aproximou e revelou o encontro.",{reveal:1}),
+ safe("Deixar a criatura em paz","Você decidiu não arriscar seus recursos.",{bond:1})],{hiddenMon:encounter.mon,rare,tag:"Encontro surpresa"});
+}
+function trustEvent(){const p=state.team.find(x=>x.bond<30);return event("trust","Um parceiro perdeu a confiança",cap(p.name)+" está frustrado com o rumo da carreira. Ignorar a situação pode custar um parceiro.","forest",[
+ safe("Fazer uma pausa e ouvir o parceiro","Vocês começaram a reconstruir a confiança.",{bond:25,heal:12}),
+ opt("Prometer uma mudança de estratégia","Risco de o parceiro partir",42,"Ele aceitou uma nova chance.","O parceiro decidiu procurar outro caminho.",{bond:18,skill:3},{departure:1})],{mon:p,tag:"Vínculo"})}
+function mentorReturn(){return event("mentorReturn","O mentor voltou","O veterano acompanha suas decisões e oferece uma última sessão de avaliação.","arena",[
+ opt("Treino especializado","Mais experiência para o líder; risco de desgaste",58,"Seu parceiro assimilou a técnica.","O exercício exigiu demais.",{xp:155,skill:3},{damage:23,health:-5,xp:35}),
+ safe("Estudar as derrotas","Você aprendeu a evitar erros repetidos.",{skill:3,bond:4})],{tag:"Mentoria"})}
+function allianceEvent(){const index=state.rivals.findIndex(r=>r.relation>=28),r=state.rivals[index];return event("alliance","Uma aliança improvável",r.name+" propõe uma parceria. A relação que vocês construíram abriu uma oportunidade.","road",[
+ safe("Aceitar a parceria","Vocês dividiram recursos e estratégias.",{ally:1,rival:index,relation:8,money:120,skill:3}),
+ safe("Manter a rivalidade","Você preferiu seguir sozinho.",{rival:index,relation:-5})],{tag:"Rivalidade"})}
+function injuryEvent(){return event("trainerInjury","Seu corpo pede uma pausa","Sua saúde está comprometida. Insistir pode encerrar a carreira.","road",[
+ choice("Interromper atividades para recuperação","Gasta até 100 moedas; restaura saúde",100,"Você se recuperou com assistência.","",{health:50,money:-100,heal:25},{}),
+ opt("Competir mesmo debilitado","Risco grave: lesão pode encerrar a carreira",28,"Você conseguiu seguir temporariamente.","A lesão agravou sua condição.",{health:-10,money:130},{health:-45,rep:-5,damage:20}),
+ safe("Encerrar por motivos de saúde","Você decidiu preservar sua saúde.",{retire:1})],{tag:"Risco de carreira"})}
+function crisisEvent(){return event("crisis","Crise de recursos","Seu orçamento não cobre uma jornada longa. Uma nova crise sem solução pode forçar a aposentadoria.","road",[
+ opt("Solicitar apoio de um clube","Ajuda dependendo da reputação",30+state.reputation*.45,"Um clube financiou sua recuperação.","O pedido de apoio foi recusado.",{money:250,relief:1},{rep:-3}),
+ safe("Aceitar uma pausa e reorganizar a carreira","Você reduziu os custos e recebeu auxílio básico.",{money:130,health:8,relief:1,rep:-4}),
+ opt("Disputar uma vaga remunerada","Prêmio alto, risco de desgaste",42,"Você assegurou um prêmio.","Você não conseguiu a vaga.",{money:320,relief:1},{health:-12,damage:12})],{tag:"Risco financeiro"})}
+function updateCareer(c,success,effects){
+ if(c.battle){state.confidence=clamp(state.confidence+(success?7:-4),0,100);state.streak=success?Math.max(1,state.streak+1):Math.min(-1,state.streak-1);if(!success){state.health=clamp(state.health-3,0,100);if(state.team[0])state.team[0].bond=clamp(state.team[0].bond-2,0,100)}else if(state.team[0])state.team[0].bond=clamp(state.team[0].bond+3,0,100)}
+ else if(c.chance<100&&!success){state.confidence=clamp(state.confidence-1,0,100);state.health=clamp(state.health-1,0,100)}else if(success){state.confidence=Math.min(100,state.confidence+2)}
+ if(c.good.heal&&success)state.health=Math.min(100,state.health+10);
+ if(c.good.badge&&success)recordNews(state.name+" conquistou uma vitória regional!");
+ if(state.champion&&success&&c.good.league)recordNews(state.name+" é campeão de "+state.region+"!");
+ if(state.steps%3===0){const expense=state.mode==="normal"?25:15;state.money=Math.max(0,state.money-expense);effects.push("-"+expense+" moedas · manutenção");}
+ if(state.money===0)state.crisis++;else if(state.money>=120)state.crisis=0;
+ 
+ if(state.crisis>=4)state.flags.endReason="A carreira terminou por falta de recursos.";
+ if(state.streak<=-4&&state.confidence<=15)effects.push("A equipe precisa de preparação para reagir à sequência de derrotas.");
+ if(state.health<=0)state.flags.endReason="Uma lesão grave obrigou o treinador a encerrar a carreira.";
+ if(state.age>=55)state.flags.endReason="Depois de décadas de aventura, chegou a hora de se aposentar.";
+ const medals=[["Primeira vitória",state.wins>=1],["Colecionador",state.captures>=10],["Invicto em ascensão",state.streak>=5],["Campeão regional",state.titles.length>0],["Viajante",state.regions.length>=3],["Superação",state.losses>=5&&state.wins>=10],["Mestre de parceiros",state.team.some(p=>p.level>=35)],["Objetivo de carreira",goalReached(state)]];
+ for(const [name,ok] of medals)if(ok&&!state.achievements.includes(name)){state.achievements.push(name);effects.push("Conquista: "+name);recordNews("Nova conquista de "+state.name+": "+name)}
+}
+const goalNames={champion:"Campeão",collector:"Colecionador",explorer:"Explorador",strategist:"Estrategista",specialist:"Especialista"};
+function goalReached(s){return ({champion:s.titles.length>=1,collector:new Set([...s.team,...s.storage,...s.lost].map(x=>x.id)).size>=12,explorer:s.regions.length>=3,strategist:s.wins>=10&&s.wins/(s.wins+s.losses)>=.65,specialist:s.team.filter(p=>p.level>=30).length>=3})[s.goal]||false}
+function biography(s){return s.name+" iniciou em "+s.regions[0]+", buscando ser "+(goalNames[s.goal]||"campeão").toLowerCase()+". Em "+s.day+" dias, teve "+s.wins+" vitórias, "+s.losses+" derrotas e "+s.captures+" capturas. Objetivo "+(goalReached(s)?"alcançado":"não alcançado")+". "+(s.titles.length?"Títulos: "+s.titles.join(", ")+". ":"")+"Conquistas: "+(s.achievements.join(", ")||"nenhuma ainda")+"."}
+function archiveCareer(){try{const list=JSON.parse(localStorage.getItem(ARCHIVE)||"[]");if(!list.some(x=>x.careerId===state.careerId)){list.unshift({...state,history:state.history.slice(0,12),savedAt:new Date().toISOString()});localStorage.setItem(ARCHIVE,JSON.stringify(list.slice(0,25)))}}catch(e){console.warn("Arquivo indisponível",e)}}
+function showArchive(){if(locked)return;let list=[];try{list=JSON.parse(localStorage.getItem(ARCHIVE)||"[]")}catch{};openModal("Suas carreiras",list.length?'<div class="modal-list">'+list.map((s,i)=>'<div class="modal-row"><div><strong>'+esc(s.name)+' · '+s.finalScore+'/100</strong><p>'+esc(s.endReason)+'</p></div><button class="mini-button" data-archive="'+i+'">Ver</button></div>').join("")+'</div>':'<p class="modal-copy">Nenhuma carreira encerrada neste navegador.</p>');$("modal-content").querySelectorAll("[data-archive]").forEach(b=>b.onclick=()=>{const s=list[+b.dataset.archive];openModal("Legado de "+s.name,'<p>'+esc(biography(s))+'</p><p>'+esc(s.endReason)+'</p><div class="final-team">'+s.team.map(p=>'<div class="final-creature">'+img(p)+'<strong>'+esc(cap(p.name))+'</strong><span>Nv. '+p.level+'</span></div>').join("")+'</div><button class="mini-button" id="return-archive">Voltar</button>');$("return-archive").onclick=showArchive})}
+function showNews(){if(!state)return;openModal("Jornal e conquistas",'<h3>Conquistas</h3><p>'+esc(state.achievements.join(" · ")||"Nenhuma ainda.")+'</p><h3>Notícias</h3><div class="final-moments">'+state.news.map(n=>'<div>Dia '+n.day+' · '+esc(n.text)+'</div>').join("")+'</div><h3>Diário completo</h3><div class="final-moments">'+state.history.map(n=>'<div>Dia '+n.day+' · '+esc(n.text)+'</div>').join("")+'</div>')}
+
+$("share-career").onclick=async()=>{if(!state?.ended)return;const text=biography(state)+" Nota: "+state.finalScore+"/100. Jogue ORBE: https://orbe-jornada.github.io/";try{await navigator.clipboard.writeText(text);toast("Resumo copiado!")}catch{openModal("Copie seu legado",'<p class="modal-copy">'+esc(text)+'</p>')}};
+$("archive-btn").onclick=showArchive;$("news-btn").onclick=showNews;
 setup();updateResume();
